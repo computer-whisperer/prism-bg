@@ -334,7 +334,7 @@ impl PointerState {
 /// [0-11], day-of-month, seconds-since-midnight)`, the last component fractional
 /// for a smooth sweep. Goes through `localtime_r`, so it honors the system
 /// timezone (Shadertoy's `iDate` is local, not UTC).
-fn local_date() -> [f32; 4] {
+pub(crate) fn local_date() -> [f32; 4] {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();

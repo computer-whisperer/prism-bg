@@ -8,7 +8,15 @@ description = "Color-managed wallpaper client for Wayland — swaybg, in Rust, H
 repository = "https://github.com/computer-whisperer/prism-bg"
 authors = ["Christian Balcom"]
 
+[features]
+gui = ["dep:damascene-core", "dep:damascene-winit-wgpu", "dep:tempfile", "dep:walkdir"]
+
 [dependencies]
+damascene-core = { version = "0.9", optional = true }
+damascene-winit-wgpu = { version = "0.9", optional = true }
+tempfile = { version = "3", optional = true }
+walkdir = { version = "2", optional = true }
+
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
 half = { version = "2.6", features = ["bytemuck"] }

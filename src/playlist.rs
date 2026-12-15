@@ -63,6 +63,19 @@ impl Source {
         }
     }
 
+    /// Resolve a playlist line the same way for playback and editing.
+    pub fn from_line(line: &str, dir: &Path, home: Option<&Path>) -> Option<Self> {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return None;
+        }
+        let path = match (line.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => dir.join(line),
+        };
+        Some(Self::from_path(path))
+    }
+
     pub fn path(&self) -> &Path {
         match self {
             Source::Image(p) | Source::Shader(p) => p,
@@ -102,19 +115,10 @@ impl Playlist {
             .with_context(|| format!("reading image list {}", list.display()))?;
         let dir = list.parent().unwrap_or(Path::new("."));
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let mut entries = Vec::new();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let path = match (line.strip_prefix("~/"), &home) {
-                (Some(rest), Some(home)) => home.join(rest),
-                // join() ignores `dir` when `line` is absolute.
-                _ => dir.join(line),
-            };
-            entries.push(Source::from_path(path));
-        }
+        let entries: Vec<_> = text
+            .lines()
+            .filter_map(|line| Source::from_line(line, dir, home.as_deref()))
+            .collect();
         if entries.is_empty() {
             bail!("image list {} contains no entries", list.display());
         }

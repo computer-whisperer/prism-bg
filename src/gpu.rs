@@ -9,8 +9,8 @@
 //! export it as a dmabuf ([`VK_EXT_external_memory_dma_buf`]), and hand that
 //! FD to the compositor via `zwp_linux_dmabuf_v1` — the same
 //! produce-a-buffer-then-tag-the-surface model as the shm path, with the
-//! GPU filling the buffer instead of the CPU. No GPU→CPU readback ever
-//! occurs: the CPU only touches the FD, the protocol messages, and fences.
+//! GPU filling the buffer instead of the CPU. Only the optional playlist
+//! editor reads back pixels, from its own offscreen thumbnail targets.
 //!
 //! This module is the device layer: a [`GpuPool`] owns one Vulkan instance
 //! and lazily builds one [`Gpu`] (logical device) per physical GPU, keyed
@@ -30,6 +30,9 @@ use anyhow::{bail, Context, Result};
 use ash::vk;
 
 use crate::shadergraph::{self, ChannelSource, GraphSpec, ImageSpec};
+
+#[cfg(feature = "gui")]
+pub mod preview;
 
 /// Images and shaders render in extended-linear RGB with 16-bit float
 /// channels. The DRM fourcc below names the same memory layout.
@@ -79,10 +82,15 @@ pub struct GpuPool {
     candidates: Vec<Candidate>,
     /// Built logical devices, keyed by candidate index.
     cache: HashMap<usize, Gpu>,
+    dmabuf: bool,
 }
 
 impl GpuPool {
     pub fn new() -> Result<GpuPool> {
+        Self::create(true)
+    }
+
+    fn create(dmabuf: bool) -> Result<GpuPool> {
         // SAFETY: loads the system Vulkan loader; valid for the process.
         let entry = unsafe { ash::Entry::load().context("loading Vulkan loader (libvulkan)")? };
 
@@ -119,9 +127,12 @@ impl GpuPool {
         let instance = unsafe { entry.create_instance(&instance_info, None) }
             .context("creating Vulkan instance")?;
 
-        let candidates = Self::enumerate(&instance);
+        let candidates = Self::enumerate(&instance, dmabuf);
         if candidates.is_empty() {
             unsafe { instance.destroy_instance(None) };
+            if !dmabuf {
+                bail!("no graphics device for shader previews");
+            }
             bail!(
                 "no Vulkan device supports the dmabuf-export extensions required for \
                  shader wallpapers (need: {})",
@@ -137,11 +148,12 @@ impl GpuPool {
             instance,
             candidates,
             cache: HashMap::new(),
+            dmabuf,
         })
     }
 
     /// Discover every eligible physical device and its DRM node `dev_t`s.
-    fn enumerate(instance: &ash::Instance) -> Vec<Candidate> {
+    fn enumerate(instance: &ash::Instance, dmabuf: bool) -> Vec<Candidate> {
         // SAFETY: instance is valid.
         let devices = match unsafe { instance.enumerate_physical_devices() } {
             Ok(d) => d,
@@ -152,13 +164,16 @@ impl GpuPool {
             let Some(queue_family) = graphics_queue_family(instance, pd) else {
                 continue;
             };
-            if !supports_required_extensions(instance, pd) {
+            if dmabuf && !supports_required_extensions(instance, pd) {
                 continue;
             }
             // DRM node dev_ts via VK_EXT_physical_device_drm (the struct is
             // ignored by drivers lacking the extension; fields stay zero).
             let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
-            let mut props2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+            let mut props2 = vk::PhysicalDeviceProperties2::default();
+            if dmabuf {
+                props2 = props2.push_next(&mut drm);
+            }
             // SAFETY: pd is from this instance; props2 outlives the call.
             unsafe { instance.get_physical_device_properties2(pd, &mut props2) };
             let name = unsafe { CStr::from_ptr(props2.properties.device_name.as_ptr()) }
@@ -209,7 +224,7 @@ impl GpuPool {
 
     /// Get (building if needed) a sensible default device (discrete first).
     /// Test helper / fallback entry point.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "gui"))]
     pub fn any(&mut self) -> Result<&Gpu> {
         let idx = self.preferred_index();
         self.ensure(idx)
@@ -222,7 +237,7 @@ impl GpuPool {
 
     fn ensure(&mut self, idx: usize) -> Result<&Gpu> {
         if !self.cache.contains_key(&idx) {
-            let gpu = Gpu::build(&self.instance, &self.candidates[idx])?;
+            let gpu = Gpu::build(&self.instance, &self.candidates[idx], self.dmabuf)?;
             self.cache.insert(idx, gpu);
         }
         Ok(self.cache.get(&idx).expect("just inserted"))
@@ -292,18 +307,21 @@ pub struct Gpu {
     /// Whether this queue family can write usable timestamps
     /// (`timestampValidBits > 0` and a nonzero period) — gates `--profile-gpu`.
     pub timestamps_supported: bool,
+    dmabuf: bool,
 }
 
 impl Gpu {
-    fn build(instance: &ash::Instance, cand: &Candidate) -> Result<Gpu> {
+    fn build(instance: &ash::Instance, cand: &Candidate, dmabuf: bool) -> Result<Gpu> {
         let physical_device = cand.pd;
         let queue_family = cand.queue_family;
         tracing::info!(device = %cand.name, queue_family, "Vulkan device selected");
 
-        let ext_ptrs: Vec<*const c_char> = REQUIRED_DEVICE_EXTENSIONS
-            .iter()
-            .map(|e| e.as_ptr())
-            .collect();
+        let extensions = if dmabuf {
+            REQUIRED_DEVICE_EXTENSIONS
+        } else {
+            &[]
+        };
+        let ext_ptrs: Vec<*const c_char> = extensions.iter().map(|e| e.as_ptr()).collect();
         let priorities = [1.0_f32];
         let queue_info = vk::DeviceQueueCreateInfo::default()
             .queue_family_index(queue_family)
@@ -374,6 +392,7 @@ impl Gpu {
             external_semaphore_fd_fn,
             timestamp_period,
             timestamps_supported,
+            dmabuf,
         })
     }
 
@@ -711,6 +730,22 @@ fn create_present_render_pass(device: &ash::Device) -> Result<vk::RenderPass> {
 /// dmabuf — it's sampled and rendered entirely within our queue. The caller
 /// owns the returned handles.
 fn create_buffer_image(gpu: &Gpu, device: &ash::Device, w: u32, h: u32) -> Result<BufferImage> {
+    create_color_image(
+        gpu,
+        device,
+        w,
+        h,
+        vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+    )
+}
+
+fn create_color_image(
+    gpu: &Gpu,
+    device: &ash::Device,
+    w: u32,
+    h: u32,
+    usage: vk::ImageUsageFlags,
+) -> Result<BufferImage> {
     let image_info = vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
         .format(RENDER_FORMAT)
@@ -723,11 +758,7 @@ fn create_buffer_image(gpu: &Gpu, device: &ash::Device, w: u32, h: u32) -> Resul
         .array_layers(1)
         .samples(vk::SampleCountFlags::TYPE_1)
         .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(
-            vk::ImageUsageFlags::COLOR_ATTACHMENT
-                | vk::ImageUsageFlags::SAMPLED
-                | vk::ImageUsageFlags::TRANSFER_DST,
-        )
+        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | usage)
         .sharing_mode(vk::SharingMode::EXCLUSIVE)
         .initial_layout(vk::ImageLayout::UNDEFINED);
     // SAFETY: image_info outlives the call.
@@ -1788,7 +1819,9 @@ struct Graph {
 /// to the compositor) or an offscreen `SHADER_READ_ONLY` texture (sampled by a
 /// transition's blend pass). Copy — holds only a reference plus Vulkan handles.
 #[derive(Clone, Copy)]
-pub enum RenderDest<'a> {
+enum RenderDest<'a> {
+    #[cfg(feature = "gui")]
+    Preview(&'a preview::Target<'a>),
     /// Present into the exported dmabuf: queue-family release to the compositor
     /// + sync_file write fence (or a CPU wait if the driver can't export one).
     Present {
@@ -1929,8 +1962,8 @@ impl ShaderRenderer {
             }
         };
 
-        let sync_file = Self::sync_file_exportable(gpu);
-        if !sync_file {
+        let sync_file = gpu.dmabuf && Self::sync_file_exportable(gpu);
+        if gpu.dmabuf && !sync_file {
             tracing::warn!(
                 "driver can't export a SYNC_FD semaphore; shader present falls back to a \
                  blocking CPU fence wait each frame"
@@ -2505,25 +2538,20 @@ impl ShaderRenderer {
         ))
     }
 
-    /// Create one slot's spectrum UBO: a host-visible, persistently-mapped
-    /// buffer sized for [`AudioUniforms`], plus a descriptor set pointing at
-    /// it. The mapping is coherent so [`Self::render`] can write the audio
-    /// snapshot with a plain `copy` and no flush. Zero-initialized so a shader
-    /// reads silence before any audio arrives.
-    fn create_ubo(
+    /// Host-coherent memory shared by spectrum uploads and thumbnail readback.
+    fn mapped_buffer(
         gpu: &Gpu,
-        device: &ash::Device,
-        pool: vk::DescriptorPool,
-        set_layout: vk::DescriptorSetLayout,
-    ) -> Result<(vk::Buffer, vk::DeviceMemory, *mut u8, vk::DescriptorSet)> {
-        let size = std::mem::size_of::<AudioUniforms>() as u64;
+        size: u64,
+        usage: vk::BufferUsageFlags,
+    ) -> Result<(vk::Buffer, vk::DeviceMemory, *mut u8)> {
+        let device = &gpu.device;
         let buffer_info = vk::BufferCreateInfo::default()
             .size(size)
-            .usage(vk::BufferUsageFlags::UNIFORM_BUFFER)
+            .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
         // SAFETY: buffer_info outlives the call.
-        let buffer = unsafe { device.create_buffer(&buffer_info, None) }
-            .context("creating spectrum UBO buffer")?;
+        let buffer =
+            unsafe { device.create_buffer(&buffer_info, None) }.context("creating host buffer")?;
 
         // From here, free what's been created on any failure: this fn owns the
         // buffer/memory until it returns Ok. SAFETY: each handle freed is one
@@ -2541,7 +2569,7 @@ impl ShaderRenderer {
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         ) else {
             cleanup_buffer();
-            anyhow::bail!("no host-visible coherent memory for spectrum UBO");
+            anyhow::bail!("no host-visible coherent memory for host buffer");
         };
         let alloc = vk::MemoryAllocateInfo::default()
             .allocation_size(reqs.size)
@@ -2551,13 +2579,13 @@ impl ShaderRenderer {
             Ok(m) => m,
             Err(e) => {
                 cleanup_buffer();
-                return Err(e).context("allocating spectrum UBO memory");
+                return Err(e).context("allocating host buffer memory");
             }
         };
         // SAFETY: buffer and memory are this device's, bound once.
         if let Err(e) = unsafe { device.bind_buffer_memory(buffer, memory, 0) } {
             cleanup_buffer_memory(memory);
-            return Err(e).context("binding spectrum UBO memory");
+            return Err(e).context("binding host buffer memory");
         }
         // SAFETY: memory is host-visible; mapped for the buffer's whole life.
         let mapped =
@@ -2565,9 +2593,26 @@ impl ShaderRenderer {
                 Ok(p) => p as *mut u8,
                 Err(e) => {
                     cleanup_buffer_memory(memory);
-                    return Err(e).context("mapping spectrum UBO");
+                    return Err(e).context("mapping host buffer");
                 }
             };
+        Ok((buffer, memory, mapped))
+    }
+
+    /// Create one slot's spectrum UBO: a host-visible, persistently-mapped
+    /// buffer sized for [`AudioUniforms`], plus a descriptor set pointing at
+    /// it. The mapping is coherent so [`Self::render`] can write the audio
+    /// snapshot with a plain `copy` and no flush. Zero-initialized so a shader
+    /// reads silence before any audio arrives.
+    fn create_ubo(
+        gpu: &Gpu,
+        device: &ash::Device,
+        pool: vk::DescriptorPool,
+        set_layout: vk::DescriptorSetLayout,
+    ) -> Result<(vk::Buffer, vk::DeviceMemory, *mut u8, vk::DescriptorSet)> {
+        let size = std::mem::size_of::<AudioUniforms>() as u64;
+        let (buffer, memory, mapped) =
+            Self::mapped_buffer(gpu, size, vk::BufferUsageFlags::UNIFORM_BUFFER)?;
         // SAFETY: `mapped` is valid for `size` bytes; zero = silence.
         unsafe { std::ptr::write_bytes(mapped, 0, size as usize) };
 
@@ -2579,7 +2624,10 @@ impl ShaderRenderer {
         let descriptor_set = match unsafe { device.allocate_descriptor_sets(&set_alloc) } {
             Ok(sets) => sets[0],
             Err(e) => {
-                cleanup_buffer_memory(memory);
+                unsafe {
+                    device.destroy_buffer(buffer, None);
+                    device.free_memory(memory, None);
+                }
                 return Err(e).context("allocating spectrum descriptor set");
             }
         };
@@ -2845,6 +2893,8 @@ impl ShaderRenderer {
         audio: &AudioUniforms,
     ) -> Result<()> {
         let (extent, image_rp, image_fb) = match dest {
+            #[cfg(feature = "gui")]
+            RenderDest::Preview(target) => (target.extent, self.render_pass, target.framebuffer),
             RenderDest::Present {
                 target,
                 framebuffer,
@@ -3048,6 +3098,10 @@ impl ShaderRenderer {
                     &[barrier],
                 );
             }
+            #[cfg(feature = "gui")]
+            if let RenderDest::Preview(target) = dest {
+                target.copy_to_host(cb);
+            }
             // Closing timestamp once all work is recorded (still outside any
             // render pass). BOTTOM_OF_PIPE → written when the frame fully drains.
             if let Some(p) = &self.profiler {
@@ -3081,6 +3135,8 @@ impl ShaderRenderer {
         let target = match dest {
             // Offscreen: the blend pass waits on frame.semaphore; this slot's
             // fence gates its next reuse. Nothing to attach, no CPU wait.
+            #[cfg(feature = "gui")]
+            RenderDest::Preview(_) => return Ok(()),
             RenderDest::Offscreen { .. } => return Ok(()),
             RenderDest::Present { target, .. } => target,
         };

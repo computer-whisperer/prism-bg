@@ -218,6 +218,8 @@ pub struct Args {
 
 const USAGE: &str = "\
 Usage: prism-bg <options...>
+       prism-bg --configure [--list FILE] [--folder DIR ...]
+                         Open the playlist editor (requires the gui feature).
 
   -c, --color RRGGBB     Set the background color.
   -i, --image <path>     Set the image to display.

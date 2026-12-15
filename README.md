@@ -53,6 +53,42 @@ prism-bg --list examples/live.txt --rotate-every 5m --fade 2s --fps 30
 Each scene spans the desktop. Animation time starts on each output's first
 frame, so a display connected later can be out of phase.
 
+### Playlist editor
+
+Build the optional Damascene GUI with a current stable Rust toolchain.
+
+```sh
+cargo build --release --features gui
+target/release/prism-bg --configure
+```
+
+The editor opens `~/wallpapers/wallpaper_list.txt` and scans
+`~/wallpapers` recursively. It also shows the bundled live wallpapers.
+Click a thumbnail or press Space on a focused tile to change its checkmark.
+**Revert** discards pending changes. **Save playlist** writes the checked
+selection atomically. A running `prism-bg --list` watching that file picks up
+the edit automatically. The editor leaves playback settings such as
+`--rotate-every`, `--dark-hours` and `--randomize` alone.
+
+To start playback for the first time, save a playlist, then run
+`prism-bg --list ~/wallpapers/wallpaper_list.txt --fps 30`. To edit a
+different list or choose other source folders, use
+
+```sh
+prism-bg --configure --list ~/rotation.txt --folder ~/Pictures/Scenery --folder ~/Shaders
+```
+
+Each `--folder` adds a recursive scan in place of the default folder.
+With a list outside `~/wallpapers`, its entries and the bundled shaders are
+shown by default. Only open trusted lists and folders. The editor renders
+shaders to make still previews, including shaders currently disabled.
+Image previews are cached under `$XDG_CACHE_HOME/prism-bg` (normally
+`~/.cache/prism-bg`). Previews are cropped and SDR.
+
+Disabled entries stay in place as `# prism-bg disabled: …` comments, so
+re-enabling them restores their position. New selections go at the end.
+The editor preserves ordinary comments, relative paths and repeated entries.
+
 ### Options
 
 Most options apply to the current output group.
@@ -283,8 +319,8 @@ Formats: PNG, JPEG, WebP, JPEG XL, AVIF (needs libdav1d), JPEG XR
 
 ## Arch package
 
-An AUR-oriented `PKGBUILD` is provided for tagged releases. It installs the
-`prism-bg` binary. Live backgrounds also need a working Vulkan driver for the GPU
+The `PKGBUILD` for tagged releases installs `prism-bg` with the GUI,
+a **Wallpaper Playlist** launcher and the bundled shaders. Live backgrounds also need a working Vulkan driver for the GPU
 driving the display.
 
 ## License

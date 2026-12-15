@@ -1,11 +1,7 @@
 //! prism-bg — swaybg, in Rust, color-managed.
 //!
-//! A wallpaper client for prism (and any compositor with wlr-layer-shell,
-//! wp_viewporter and wp_color_management_v1). Decodes the image's actual
-//! color encoding (cICP, ICC, format conventions — HDR included), tags the
-//! surface with a parametric image description, and lets the compositor's
-//! calibrated pipeline do every conversion. No client-side resampling, no
-//! silent sRGB assumption.
+//! Images and live wallpapers share the extended-linear Vulkan renderer.
+//! The optional playlist editor uses the same decoder and shader graphs.
 
 mod app;
 mod audio;
@@ -15,6 +11,8 @@ mod color;
 mod colormgmt;
 mod decode;
 mod gpu;
+#[cfg(feature = "gui")]
+mod gui;
 mod playlist;
 mod shader;
 mod shadergraph;
@@ -68,7 +66,14 @@ fn main() -> Result<()> {
         )
         .init();
 
-    let mut args = cli::parse(std::env::args().skip(1))?;
+    let mut argv = std::env::args().skip(1).peekable();
+    if argv.peek().is_some_and(|arg| arg == "--configure") {
+        #[cfg(feature = "gui")]
+        return gui::run(argv.skip(1));
+        #[cfg(not(feature = "gui"))]
+        bail!("--configure needs the gui feature. Build with cargo build --release --features gui");
+    }
+    let mut args = cli::parse(argv)?;
 
     // Load playlists (--list): one rotation state per spec group.
     // Entries decode lazily at rotation time (App::rotate skips broken
