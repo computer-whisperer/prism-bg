@@ -1,3 +1,7 @@
 shaders/night-ferry.frag
 shaders/poppy-field.frag
 shaders/opal.frag
+shaders/highline.frag
+shaders/moon-jellies.frag
+shaders/koi-garden.frag
+shaders/signal-weave.frag

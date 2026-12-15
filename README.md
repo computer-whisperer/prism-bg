@@ -37,7 +37,7 @@ prism-bg -o DP-1 -i left.avif -m fill -o DP-2 -c 002030
 
 ### Live backgrounds
 
-From the repository root, play one scene or rotate through all three.
+From the repository root, play one scene or rotate through the sample playlist.
 
 ```sh
 prism-bg --shader examples/shaders/night-ferry.frag --fps 30
@@ -49,6 +49,10 @@ prism-bg --list examples/live.txt --rotate-every 5m --fade 2s --fps 30
 | [Night Ferry](examples/shaders/night-ferry.frag) | Dark | A ferry crosses a moonlit harbour, breaking up the reflected skyline with its wake. |
 | [Poppy Field](examples/shaders/poppy-field.frag) | Bright | Gusts bend the stems and tip the blooms in a botanical print. |
 | [Opal](examples/shaders/opal.frag) | Dark | Iridescent highlights slide along overlapping sheets of glass. |
+| [Highline](examples/shaders/highline.frag) | Bright | Red gondolas glide over a valley of pines and snowy peaks. |
+| [Moon Jellies](examples/shaders/moon-jellies.frag) | Dark | Translucent jellyfish pulse and drift upward through shafts of blue light. |
+| [Koi Garden](examples/shaders/koi-garden.frag) | Bright | Koi flick their tails as they swim beneath lily pads and pink blooms. |
+| [Signal Weave](examples/shaders/signal-weave.frag) | Dark | Sparks trace interlaced ribbons of copper and turquoise. |
 
 Each scene spans the desktop. Animation time starts on each output's first
 frame, so a display connected later can be out of phase.
