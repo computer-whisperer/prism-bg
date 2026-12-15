@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::playlist::Playlist;
 use std::{fs, time::Duration};
@@ -200,4 +199,23 @@ fn thumbnail_renderer_reads_back_the_right_pixels() {
             [x / 32.0, 1.0 - y / 16.0, 0.5, 1.0]
         );
     }
+}
+
+#[test]
+#[ignore = "requires a Vulkan graphics queue"]
+fn failed_recording_does_not_leave_a_fence_waiting_for_submission() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/shaders");
+    let mut source = crate::shader::PreparedSource::shader(
+        include_str!("../../examples/shaders/clouds.frag"),
+        &dir,
+        None,
+    )
+    .unwrap();
+    // Exercise an error during command recording, before vkQueueSubmit.
+    let textures = std::mem::take(&mut source.textures);
+    let mut previews = crate::gpu::preview::Previews::new().unwrap();
+    let err = previews.render(&source, 32, 16).unwrap_err();
+    assert!(err.to_string().contains("texture channel index"), "{err:#}");
+    source.textures = textures;
+    previews.render(&source, 32, 16).unwrap();
 }

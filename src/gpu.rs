@@ -1731,6 +1731,9 @@ struct Frame {
     /// ring's `wl_buffer.release` recycle already implies completion) before
     /// the command buffer is reset for reuse.
     fence: vk::Fence,
+    /// Only a successful queue submission owns the fence. Recording may
+    /// return early, leaving the fence unsignaled indefinitely.
+    submitted: std::cell::Cell<bool>,
     /// Signaled by the same submission; exported as a sync_file and attached
     /// to the dmabuf as its implicit write fence. Unused in CPU-wait mode.
     semaphore: vk::Semaphore,
@@ -2440,6 +2443,7 @@ impl ShaderRenderer {
                     frames.push(Frame {
                         command_buffer,
                         fence,
+                        submitted: std::cell::Cell::new(false),
                         semaphore,
                         ubo,
                         ubo_memory,
@@ -2488,15 +2492,8 @@ impl ShaderRenderer {
         *mut u8,
         vk::DescriptorSet,
     )> {
-        // Pre-signaled: render() waits on the fence before reusing the slot, so
-        // the first use must find it already signaled.
-        let fence = unsafe {
-            device.create_fence(
-                &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
-                None,
-            )
-        }
-        .context("creating frame fence")?;
+        let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }
+            .context("creating frame fence")?;
         // Exportable as a sync_file when supported.
         let mut export = vk::ExportSemaphoreCreateInfo::default().handle_types(if sync_file {
             vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD
@@ -2918,12 +2915,15 @@ impl ShaderRenderer {
         // SAFETY: all handles are this renderer's; this slot's previous
         // submission is awaited via its fence before reuse below.
         unsafe {
-            device
-                .wait_for_fences(&[frame.fence], true, u64::MAX)
-                .context("waiting on prior frame fence")?;
-            device
-                .reset_fences(&[frame.fence])
-                .context("resetting fence")?;
+            if frame.submitted.get() {
+                device
+                    .wait_for_fences(&[frame.fence], true, u64::MAX)
+                    .context("waiting on prior frame fence")?;
+                device
+                    .reset_fences(&[frame.fence])
+                    .context("resetting fence")?;
+                frame.submitted.set(false);
+            }
 
             // The fence wait above guarantees this slot's previous submission
             // (and its timestamp pair) is complete — read it back now.
@@ -3126,6 +3126,7 @@ impl ShaderRenderer {
             device
                 .queue_submit(self.queue, &[submit], frame.fence)
                 .context("submitting render")?;
+            frame.submitted.set(true);
             // This slot now has a timestamp pair to read back on its next reuse.
             if let Some(p) = &self.profiler {
                 p.pending[slot].set(true);
@@ -3220,12 +3221,17 @@ fn import_sync_file_to_dmabuf(dmabuf_fd: RawFd, sync_file: OwnedFd) -> Result<()
 impl Drop for ShaderRenderer {
     fn drop(&mut self) {
         // SAFETY: all handles are this renderer's. On the sync_file path a
-        // submission may still be in flight, so wait every slot's fence
+        // submission may still be in flight, so wait on submitted slots
         // before tearing down. Command buffers must be freed back to the
         // shared pool explicitly — it outlives us by the whole process, so
         // anything left allocated is leaked until exit.
         unsafe {
-            let fences: Vec<vk::Fence> = self.frames.iter().map(|f| f.fence).collect();
+            let fences: Vec<vk::Fence> = self
+                .frames
+                .iter()
+                .filter(|f| f.submitted.get())
+                .map(|f| f.fence)
+                .collect();
             if !fences.is_empty() {
                 let _ = self.device.wait_for_fences(&fences, true, u64::MAX);
             }
@@ -3314,6 +3320,9 @@ struct BlendPush {
 struct BlendFrame {
     command_buffer: vk::CommandBuffer,
     fence: vk::Fence,
+    /// Only a successful queue submission owns the fence. Recording may
+    /// return early, leaving the fence unsignaled indefinitely.
+    submitted: std::cell::Cell<bool>,
     semaphore: vk::Semaphore,
 }
 
@@ -3617,13 +3626,7 @@ impl Transition {
         };
         let mut blend_frames: Vec<BlendFrame> = Vec::with_capacity(frames);
         for &command_buffer in &command_buffers {
-            // Pre-signaled fence: blend() waits before reusing the slot.
-            let fence = unsafe {
-                device.create_fence(
-                    &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
-                    None,
-                )
-            };
+            let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) };
             let mut export = vk::ExportSemaphoreCreateInfo::default().handle_types(
                 if ShaderRenderer::sync_file_exportable(gpu) {
                     vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD
@@ -3641,6 +3644,7 @@ impl Transition {
                 (Ok(fence), Ok(semaphore)) => blend_frames.push(BlendFrame {
                     command_buffer,
                     fence,
+                    submitted: std::cell::Cell::new(false),
                     semaphore,
                 }),
                 (f, s) => {
@@ -3695,7 +3699,12 @@ impl Transition {
     /// still be waiting on (its frame semaphore), else
     /// VUID-vkDestroySemaphore-05149.
     pub fn wait_frames(&self) {
-        let fences: Vec<vk::Fence> = self.frames.iter().map(|f| f.fence).collect();
+        let fences: Vec<vk::Fence> = self
+            .frames
+            .iter()
+            .filter(|f| f.submitted.get())
+            .map(|f| f.fence)
+            .collect();
         if !fences.is_empty() {
             // SAFETY: fences are this transition's; signaled or in-flight.
             unsafe { self.device.wait_for_fences(&fences, true, u64::MAX) }.ok();
@@ -3849,12 +3858,15 @@ impl Transition {
         // SAFETY: all handles are this transition's; the slot's prior blend is
         // awaited via its fence before reuse.
         unsafe {
-            device
-                .wait_for_fences(&[frame.fence], true, u64::MAX)
-                .context("waiting on prior blend fence")?;
-            device
-                .reset_fences(&[frame.fence])
-                .context("resetting blend fence")?;
+            if frame.submitted.get() {
+                device
+                    .wait_for_fences(&[frame.fence], true, u64::MAX)
+                    .context("waiting on prior blend fence")?;
+                device
+                    .reset_fences(&[frame.fence])
+                    .context("resetting blend fence")?;
+                frame.submitted.set(false);
+            }
             device
                 .reset_command_buffer(cb, vk::CommandBufferResetFlags::empty())
                 .context("resetting blend cb")?;
@@ -3972,6 +3984,7 @@ impl Transition {
             device
                 .queue_submit(self.queue, &[submit], frame.fence)
                 .context("submitting blend")?;
+            frame.submitted.set(true);
         }
 
         if !self.sync_file {
@@ -4007,10 +4020,7 @@ impl Drop for Transition {
         // before teardown. Command buffers must be freed back to the shared
         // pool explicitly — it outlives us by the whole process.
         unsafe {
-            let fences: Vec<vk::Fence> = self.frames.iter().map(|f| f.fence).collect();
-            if !fences.is_empty() {
-                let _ = self.device.wait_for_fences(&fences, true, u64::MAX);
-            }
+            self.wait_frames();
             let cbs: Vec<vk::CommandBuffer> =
                 self.frames.iter().map(|f| f.command_buffer).collect();
             if !cbs.is_empty() {
