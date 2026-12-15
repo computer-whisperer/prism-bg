@@ -31,10 +31,8 @@ use ash::vk;
 
 use crate::shadergraph::{self, ChannelSource, GraphSpec, ImageSpec};
 
-/// Render format: 16-bit float per channel. Matches the `Abgr16161616f`
-/// shm format the image path already uses, so the color-management story
-/// is identical — the shader authors in extended-linear and the surface is
-/// tagged accordingly. The DRM fourcc below is its memory-order twin.
+/// Images and shaders render in extended-linear RGB with 16-bit float
+/// channels. The DRM fourcc below names the same memory layout.
 pub const RENDER_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 pub const RENDER_DRM_FOURCC: u32 = drm_fourcc::DrmFourcc::Abgr16161616f as u32;
 

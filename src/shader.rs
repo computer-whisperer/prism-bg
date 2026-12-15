@@ -1414,8 +1414,6 @@ mod tests {
         assert!(usage_scan_source(src).contains("iTime"));
     }
 
-    // Qualifier variants (`std430`, extra whitespace) must still be stripped, or
-    // a declared-but-unused field leaks back into the scan.
     // Exercises the full texture-load path (relative-path join + decode + sRGB
     // quantize) on the real example asset, without a GPU.
     #[test]
@@ -1435,6 +1433,8 @@ mod tests {
         assert!(!srgb, "textures default to raw (UNORM) sampling");
     }
 
+    // Qualifier variants (`std430`, extra whitespace) must still be stripped, or
+    // a declared-but-unused field leaks back into the scan.
     #[test]
     fn push_constant_qualifier_variants_are_stripped() {
         for layout in [

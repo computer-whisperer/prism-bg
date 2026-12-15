@@ -1,11 +1,11 @@
 # prism-bg
 
 swaybg, in Rust, color-managed. The wallpaper client for
-[prism](https://github.com/computer-whisperer/prism) — works on any
-compositor with `wlr-layer-shell` + `wp_viewporter`, but the point is
-`wp_color_management_v1`: the image's *actual* color encoding is decoded
-and handed to the compositor parametrically, so prism's calibrated
-pipeline renders it correctly on every output, SDR or HDR.
+[prism](https://github.com/computer-whisperer/prism). Images and live
+shaders need Vulkan with DMA-BUF export and a Wayland compositor with
+`wlr-layer-shell`, `wp_viewporter` and `zwp_linux_dmabuf_v1`. With
+`wp_color_management_v1`, prism-bg describes the rendered pixels to the
+compositor so prism can calibrate them for each SDR or HDR output.
 
 ## What "color managed" means here
 
@@ -13,27 +13,14 @@ pipeline renders it correctly on every output, SDR or HDR.
   JPEG XL color encodings (PQ HDR included; HLG is re-rendered to PQ),
   AVIF `colr` boxes (parsed from the container — decoders don't expose
   them), JPEG/WebP ICC profiles, EXR/Radiance scene-linear conventions.
-- **ICC resolves client-side** (prism takes parametric descriptions only):
-  a v4.4 `cicp` tag maps directly; matrix-shaper profiles whose TRC matches
-  a named TF within half an 8-bit step are tagged with pixels untouched
-  (custom primaries ride `set_primaries`, so Adobe RGB and friends keep
-  their gamut); odd TRCs are re-encoded through the sRGB curve keeping
-  their gamut; LUT profiles convert to BT.2020. Conversions stay
-  display-referred so SDR content remains anchored to the output's
-  reference white.
-- **Pixels ship at full fidelity.** 8-bit sRGB-ish sources stay 8-bit;
-  anything wider (16-bit PNG, 10-bit AVIF, JXL, EXR) rides fp16 shm
-  buffers (`Abgr16161616f`), premultiplied electrical. Without fp16 shm
-  the buffer degrades along a ladder: 16-bit unorm (`Abgr16161616`) —
-  PQ-encoding linear HDR content so the luminance range survives intact
-  (the KWin path: real HDR, no fp16) — then 8-bit. The compositor's
-  named-TF vocabulary is negotiated the same way (KWin dropped the
-  deprecated `srgb` TF; pixels re-encode to gamma 2.2 there).
-- **No client-side resampling.** Every mode except `tile` submits the
-  image at native resolution and lets `wp_viewport` describe the crop and
-  size; prism scales in linear-light fp16, which is gamma-correct —
-  unlike the cairo path in swaybg. `tile` assembles at device pixels
-  (pure copies).
+- **ICC resolves client-side.** A v4.4 `cicp` tag or a matrix-shaper
+  profile can describe the source directly. Other transfer curves are
+  re-encoded through sRGB, and LUT profiles convert to BT.2020.
+- **Images and shaders share a linear working space.** prism-bg converts
+  images to extended-linear RGB with sRGB primaries. Values outside
+  `[0, 1]` preserve wide-gamut colors and HDR highlights. Vulkan handles
+  scaling and transitions in linear light and hands the compositor an
+  fp16 DMA-BUF (`Abgr16161616f`).
 
 ## Usage
 
@@ -84,23 +71,22 @@ Most options apply to the current output group.
   compositor's preferred image description (`target_max_cll`, falling
   back to the target luminance) — the same numbers prism derives from
   its HDR config and EDID. Runs between scale and cap.
-- `--list <file>` — rotate through the images listed in `<file>`,
+- `--list <file>` — rotate through images and GLSL shaders (`.frag` or `.glsl`),
   one path per line (relative paths resolve against the file's directory;
   blank lines and `#` comments are ignored; `~/` expands). Mutually
-  exclusive with `-i`. All outputs matched by the group rotate in
+  exclusive with `-i` and `--shader`. All outputs matched by the group rotate in
   lockstep, decoding each image once. Unloadable entries are skipped with
   a warning, at startup and at rotation time.
 - `--rotate-every <duration>` — rotation period, e.g. `90s`, `15m`, `1h`
   (bare number = seconds). Default 15m.
 - `--randomize` — shuffle the playlist; reshuffles each pass, never
   repeating the same image back-to-back.
-- `--fade <duration>` — crossfade on rotation instead of a hard cut,
-  e.g. `500ms`, `2s`. The incoming image rides a second subsurface whose
-  `wp_alpha_modifier_v1` multiplier ramps up while the outgoing one stays
-  mapped beneath it — the compositor does the blend (prism in linear
-  fp16, so the dissolve is gamma-correct), and each image keeps its own
-  color description throughout. Without compositor support the flag
-  degrades to a hard cut with a warning.
+- `--fade <duration>` — blur and dissolve between playlist entries on the
+  GPU, e.g. `500ms` or `2s`.
+- `--dark-hours <HH:MM-HH:MM>` — prefer dark entries during this local
+  time window and bright entries outside it, across all playlists.
+  Shaders can declare `//!luminance dark` or `//!luminance bright`.
+  Untagged shaders are eligible at any time.
 - `--intent perceptual|relative|absolute` (default perceptual).
 - `--no-color-management` (debug escape hatch).
 - `--shader <file>` — render a GLSL fragment shader on the GPU as a live
@@ -281,7 +267,7 @@ Most options apply to the current output group.
   (fbm clouds from a raw noise texture).
 - `--fps <n>` — cap an animated shader's render rate (1..=1000); default is
   the compositor's vsync cadence. `iTime` stays real-time, so animation speed
-  is unchanged — it's just sampled less often. Requires `--shader`.
+  is unchanged — it's just sampled less often. Works with `--shader` and `--list`.
 
 Formats: PNG, JPEG, WebP, JPEG XL, AVIF (needs libdav1d), JPEG XR
 (Windows HDR wallpapers/screenshots — scRGB), OpenEXR, Radiance HDR.
@@ -293,13 +279,13 @@ Formats: PNG, JPEG, WebP, JPEG XL, AVIF (needs libdav1d), JPEG XR
 - AVIF item↔property associations aren't chased; the first `colr` box
   wins (right for single-image files).
 - Fractional scale: `center`/`tile` use the integer output scale.
-- Animated outputs of any kind (this is a wallpaper).
+- Animated image files play as stills. Use a shader for live motion.
 
 ## Arch package
 
 An AUR-oriented `PKGBUILD` is provided for tagged releases. It installs the
-`prism-bg` binary; runtime dependencies are just `dav1d` (AVIF decode),
-`gcc-libs`, and `glibc` — the Wayland stack is pure Rust.
+`prism-bg` binary. Live backgrounds also need a working Vulkan driver for the GPU
+driving the display.
 
 ## License
 

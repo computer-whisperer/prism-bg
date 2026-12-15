@@ -11,6 +11,9 @@ depends=(
     'dav1d'
     'gcc-libs'
     'glibc'
+    'libpipewire'
+    'shaderc'
+    'vulkan-icd-loader'
 )
 makedepends=('cargo' 'clang' 'pkgconf')
 # Disable system LTO — Arch's default `-flto=auto` lands in CFLAGS and makes

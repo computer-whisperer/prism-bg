@@ -294,8 +294,6 @@ impl Tf {
 
 /// ST 2084 PQ inverse EOTF. `y` is display luminance normalized to 10000
 /// cd/m² (i.e. nits/10000), result is the PQ electrical signal in [0, 1].
-/// Used to repack linear HDR content into integer buffers on compositors
-/// without fp16 shm — PQ is perceptually transparent at ≥12 bits.
 pub fn pq_oetf(y: f32) -> f32 {
     const M1: f32 = 2610.0 / 16384.0;
     const M2: f32 = 2523.0 / 4096.0 * 128.0;
