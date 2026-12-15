@@ -48,7 +48,27 @@ prism-bg -o DP-1 -i left.avif -m fill -o DP-2 -c 002030
 `-o`). Modes: `stretch` (default), `fit`, `fill`, `center`, `tile`,
 `solid_color`.
 
-Extras beyond swaybg (also per-output-group):
+### Live backgrounds
+
+From the repository root, play one scene or rotate through all three.
+
+```sh
+prism-bg --shader examples/shaders/night-ferry.frag --fps 30
+prism-bg --list examples/live.txt --rotate-every 5m --fade 2s --fps 30
+```
+
+| Shader | Light | Motion |
+| --- | --- | --- |
+| [Night Ferry](examples/shaders/night-ferry.frag) | Dark | A ferry crosses a moonlit harbour, breaking up the reflected skyline with its wake. |
+| [Poppy Field](examples/shaders/poppy-field.frag) | Bright | Gusts bend the stems and tip the blooms in a botanical print. |
+| [Opal](examples/shaders/opal.frag) | Dark | Iridescent highlights slide along overlapping sheets of glass. |
+
+Each scene spans the desktop. Animation time starts on each output's first
+frame, so a display connected later can be out of phase.
+
+### Options
+
+Most options apply to the current output group.
 
 - `--cap-luminance <nits>` — hard-clip HDR content above this luminance.
 - `--scale-luminance <nits>` — scale HDR content linearly so its measured
