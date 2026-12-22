@@ -5,3 +5,7 @@ shaders/highline.frag
 shaders/moon-jellies.frag
 shaders/koi-garden.frag
 shaders/signal-weave.frag
+shaders/murmuration.frag
+shaders/pendulum-wave.frag
+shaders/flip-dot.frag
+shaders/kintsugi.frag

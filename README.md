@@ -53,6 +53,10 @@ prism-bg --list examples/live.txt --rotate-every 5m --fade 2s --fps 30
 | [Moon Jellies](examples/shaders/moon-jellies.frag) | Dark | Translucent jellyfish pulse and drift upward through shafts of blue light. |
 | [Koi Garden](examples/shaders/koi-garden.frag) | Bright | Koi flick their tails as they swim beneath lily pads and pink blooms. |
 | [Signal Weave](examples/shaders/signal-weave.frag) | Dark | Sparks trace interlaced ribbons of copper and turquoise. |
+| [Murmuration](examples/shaders/murmuration.frag) | Bright | A flock of starlings folds and stretches over a derelict pier at sunset. |
+| [Pendulum Wave](examples/shaders/pendulum-wave.frag) | Bright | Enamelled pendulums wind from a straight line into snakes and back every five minutes. |
+| [Flip-Dot](examples/shaders/flip-dot.frag) | Dark | Dithered swells clatter across a flip-disc wall, and one monitor shows the local time. |
+| [Kintsugi](examples/shaders/kintsugi.frag) | Dark | Indigo glaze cracks, fills with molten gold and heals. |
 
 Each scene spans the desktop. Animation time starts on each output's first
 frame, so a display connected later can be out of phase.
