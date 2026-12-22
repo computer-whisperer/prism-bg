@@ -1,3 +1,6 @@
+//!title Bokeh
+//!description Out-of-focus lights drift upward like backlit dust.
+//!author Claude Opus 4.8
 //!luminance dark
 // Dreamy floating bokeh — soft out-of-focus light discs drifting upward over
 // a dark gradient, like backlit dust. Uses iTime → animated. Cheap: a small

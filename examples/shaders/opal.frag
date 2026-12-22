@@ -1,3 +1,6 @@
+//!title Opal
+//!description Iridescent highlights slide along overlapping sheets of glass.
+//!author GPT-6.3-Astra
 //!luminance dark
 // Opal. Overlapping sheets of tinted glass, lit through their bevels.
 // Each sheet slides at a different rate beneath the moving light.

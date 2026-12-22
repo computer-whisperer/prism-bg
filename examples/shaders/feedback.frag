@@ -1,3 +1,6 @@
+//!title Feedback
+//!description An icy comet wanders the desktop, leaving a fading trail.
+//!author Claude Opus 4.8
 //!luminance dark
 // Glowing trails: a wandering icy comet painted over a slowly decaying, gently
 // diffusing copy of the previous frame. A feedback shader — it samples its own

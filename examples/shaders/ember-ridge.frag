@@ -1,3 +1,6 @@
+//!title Ember Ridge
+//!description Heat shimmers and glints along a dark mountain skyline.
+//!author GPT-5.5, Claude Opus 4.8
 //!luminance dark
 // Ember ridge: layered procedural mountains with slow heat shimmer and HDR
 // glints along the skyline. Uses iTime -> animated wallpaper.

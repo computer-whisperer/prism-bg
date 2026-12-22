@@ -1,3 +1,6 @@
+//!title Kintsugi
+//!description Indigo glaze cracks, fills with molten gold and heals.
+//!author Claude Opus 5.6
 //!luminance dark
 // Kintsugi. Indigo glaze cracks, molten gold runs into the breaks, and new
 // glaze slowly closes over them. Each shard was set back a little crooked, so

@@ -1,3 +1,6 @@
+//!title Topographic Glow
+//!description Contour lines slide over a living height field.
+//!author GPT-5.5, Claude Opus 4.8
 //!luminance dark
 // Topographic glow (dark): contour lines slide over a living height field, with
 // subtle color shifts and survey marks. Uses iTime -> animated.

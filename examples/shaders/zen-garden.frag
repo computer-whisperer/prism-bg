@@ -1,3 +1,6 @@
+//!title Zen Garden
+//!description Light wheels slowly around raked sand and a handful of stones.
+//!author Claude Fable 5
 //!luminance bright
 // Zen garden: raked sand shaded as a real relief — straight furrows that bend
 // into concentric rings around a handful of stones, each stone casting a soft

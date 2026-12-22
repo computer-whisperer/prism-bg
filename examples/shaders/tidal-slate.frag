@@ -1,3 +1,6 @@
+//!title Tidal Slate
+//!description Slow waves interfere over polished stone.
+//!author GPT-5.5
 //!luminance bright
 // Tidal slate: slow wave interference over a polished stone-and-water surface,
 // with pearly highlights slipping through the troughs. Uses iTime -> animated.

@@ -1,3 +1,7 @@
+//!title Reaction
+//!description Two virtual chemicals react and spread into coral and mazes.
+//!author Claude Opus 4.8
+//
 // Reaction–diffusion — a living Gray-Scott membrane. Two virtual chemicals
 // react and diffuse in a feedback buffer; coral / fingerprint / maze patterns
 // nucleate from scattered seeds and crawl outward forever, never repeating.

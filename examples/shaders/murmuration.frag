@@ -1,3 +1,6 @@
+//!title Murmuration
+//!description A flock of starlings folds and stretches over a derelict pier at sunset.
+//!author Claude Opus 5.6
 //!luminance bright
 // Murmuration. Starlings gather at dusk over the ribs of a derelict pier.
 // The flock is a stack of thin slices through one folding volume. Birds live

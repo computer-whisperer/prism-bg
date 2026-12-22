@@ -1,3 +1,6 @@
+//!title Galaxy
+//!description A spiral galaxy winds around the middle of the desktop.
+//!author Claude Opus 4.8
 //!luminance dark
 // Spiral galaxy spanning the whole desktop — ONE continuous scene across every
 // monitor, not a copy per output. Slowly winding log-spiral arms, a blown-out

@@ -1,3 +1,6 @@
+//!title Ink Flow
+//!description Pale filaments shear and swirl like ink in water.
+//!author Claude Opus 4.8
 //!luminance dark
 // Ink-in-water — slow monochrome filaments drifting along a divergence-free
 // (curl-noise) flow. Velocity is the curl of a smooth scalar potential, so the

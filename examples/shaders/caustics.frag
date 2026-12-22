@@ -1,3 +1,6 @@
+//!title Caustics
+//!description Sunlit ripples weave across a shallow pool floor.
+//!author Claude Opus 4.8
 //!luminance bright
 // Caustics — sunlit ripples dancing across a shallow pool floor. Bright aqua
 // water webbed with brilliant white light lines that weave and breathe. Uses

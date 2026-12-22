@@ -129,12 +129,13 @@ function showStill() {
 async function select(next) {
     if (scene === next) return;
     scene = next;
-    document.documentElement.dataset.light = scene.light ?? 'dark';
+    document.documentElement.dataset.light = scene.luminance ?? 'dark';
     $('title').textContent = scene.title;
-    $('blurb').textContent = scene.blurb;
+    $('description').textContent = scene.description;
+    $('author').textContent = `By ${scene.author}${scene.credit ? `, after ${scene.credit}` : ''}`;
     $('command').textContent = `prism-bg --shader examples/shaders/${scene.file}.frag --fps 30`;
     $('source').href = `${REPO}/blob/main/examples/shaders/${scene.file}.frag`;
-    live.setAttribute('aria-label', `${scene.title}. ${scene.blurb}`);
+    live.setAttribute('aria-label', `${scene.title}. ${scene.description}`);
     for (const a of $('gallery').querySelectorAll('a')) {
         a.toggleAttribute('aria-current', a.hash === `#${scene.file}`);
     }
@@ -178,12 +179,13 @@ function adapt(interval) {
 
 // --- The gallery ---
 
-$('gallery').append(...scenes.map(({ file, title, blurb, light }) => {
+$('gallery').append(...scenes.map(({ file, title, description, author, luminance }) => {
     const item = document.createElement('li');
-    item.dataset.light = light ?? '';
-    item.innerHTML = `<a href="#${file}"><span class="thumb"><img src="stills/${file}.webp" width="800" height="500" loading="lazy" alt=""></span><strong></strong><small></small></a>`;
+    item.dataset.light = luminance ?? '';
+    item.innerHTML = `<a href="#${file}"><span class="thumb"><img src="stills/${file}.webp" width="800" height="500" loading="lazy" alt=""></span><strong></strong><small></small><small class="author"></small></a>`;
     item.querySelector('strong').textContent = title;
-    item.querySelector('small').textContent = blurb;
+    item.querySelector('small').textContent = description;
+    item.querySelector('.author').textContent = author;
     return item;
 }));
 
@@ -289,7 +291,7 @@ live.addEventListener('webglcontextrestored', () => {
 // --- Start ---
 
 const hour = new Date().getHours();
-const opening = scenes.find(s => s.light === (hour >= 7 && hour < 19 ? 'bright' : 'dark'));
+const opening = scenes.find(s => s.luminance === (hour >= 7 && hour < 19 ? 'bright' : 'dark'));
 useStage();
 setPlaying(playing);
 arrange();

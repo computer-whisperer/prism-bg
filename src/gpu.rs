@@ -4210,8 +4210,9 @@ mod tests {
         .expect("blend fragment compiles");
     }
 
-    /// Parse and compile every checked-in example shader. This stays
-    /// device-independent while catching broken docs/examples before release.
+    /// Check that every checked-in example shader has its `//!` documentation
+    /// tags, parses, and compiles. This stays device-independent while catching
+    /// broken docs/examples before release.
     #[test]
     fn example_shaders_compile() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/shaders");
@@ -4234,6 +4235,14 @@ mod tests {
         for path in paths {
             let source = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            for tag in ["//!title ", "//!description ", "//!author "] {
+                let values = source.lines().filter_map(|l| l.strip_prefix(tag));
+                assert!(
+                    values.filter(|v| !v.trim().is_empty()).count() == 1,
+                    "{} needs exactly one {tag}line",
+                    path.display()
+                );
+            }
             let spec = shadergraph::parse(&source)
                 .unwrap_or_else(|e| panic!("parse {}: {e:#}", path.display()));
             validate_graph(&spec).unwrap_or_else(|e| panic!("compile {}: {e:#}", path.display()));

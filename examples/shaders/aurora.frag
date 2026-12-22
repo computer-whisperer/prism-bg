@@ -1,3 +1,6 @@
+//!title Aurora
+//!description Curtains of green and teal shimmer over a star-flecked sky.
+//!author Claude Opus 4.8
 //!luminance dark
 // Northern lights over a dark, star-flecked sky. Uses iTime → animated.
 // Curtains of green/teal/blue drift and shimmer beneath a faint cyan crown.

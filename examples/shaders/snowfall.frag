@@ -1,3 +1,6 @@
+//!title Snowfall
+//!description Four depths of snow sway through a winter night.
+//!author Claude Fable 5
 //!luminance dark
 // Snowfall: quiet snow on a winter night. Four parallax layers of flakes fall
 // at their own pace and sway on individual phases; nearer layers are larger,

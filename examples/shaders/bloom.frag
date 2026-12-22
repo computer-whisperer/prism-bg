@@ -1,3 +1,6 @@
+//!title Bloom
+//!description Will-o'-the-wisps blossom into soft halos.
+//!author Claude Fable 5
 //!luminance dark
 // Bloom: will-o'-the-wisps — drifting lights whose HDR cores blossom into soft
 // halos through a real separable-blur bloom. The worked example for the

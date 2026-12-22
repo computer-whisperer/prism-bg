@@ -3,7 +3,8 @@
 //   node site/build.mjs && python3 -m http.server -d site/dist
 //
 // The shaders and textures are copied unmodified; renderer.js translates them
-// in the browser. site/scenes.json adds each scene's title and blurb.
+// in the browser. Titles, descriptions and authors come from the `//!` tags at
+// the top of each shader; site/scenes.json sets the order and start times.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -14,10 +15,20 @@ const dist = `${site}dist`;
 const listed = JSON.parse(readFileSync(`${site}scenes.json`, 'utf8'));
 const shipped = readdirSync(`${examples}/shaders`).filter(f => f.endsWith('.frag')).map(f => f.slice(0, -5));
 
+const TAGS = ['title', 'description', 'author', 'credit', 'luminance'];
+function tags(file) {
+    const source = readFileSync(`${examples}/shaders/${file}.frag`, 'utf8');
+    return Object.fromEntries(TAGS.map(tag => [tag, source.match(new RegExp(`^//!${tag} (.+)$`, 'm'))?.[1].trim() ?? null]));
+}
+
 const problems = [
     ...shipped.filter(f => !listed.some(s => s.file === f)).map(f => `${f}.frag has no entry in site/scenes.json`),
     ...listed.filter(s => !shipped.includes(s.file)).map(s => `scenes.json lists ${s.file}, but there is no such shader`),
 ];
+for (const file of shipped) {
+    const found = tags(file);
+    for (const tag of ['title', 'description', 'author']) if (!found[tag]) problems.push(`${file}.frag has no //!${tag} line`);
+}
 // stills.mjs passes --no-stills, because it is about to make them.
 if (!process.argv.includes('--no-stills')) {
     problems.push(...listed.filter(s => !existsSync(`${site}stills/${s.file}.webp`))
@@ -28,10 +39,7 @@ if (problems.length) {
     process.exit(1);
 }
 
-const scenes = listed.map(scene => {
-    const source = readFileSync(`${examples}/shaders/${scene.file}.frag`, 'utf8');
-    return { ...scene, light: source.match(/^\/\/!luminance (dark|bright)/m)?.[1] ?? null };
-});
+const scenes = listed.map(scene => ({ ...scene, ...tags(scene.file) }));
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist);

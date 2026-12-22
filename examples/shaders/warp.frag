@@ -1,3 +1,6 @@
+//!title Warp
+//!description Ribbons of colour fold through one another.
+//!author Claude Opus 4.8
 //!luminance dark
 // Domain-warped fbm flow — slow, organic ribbons of color folding through
 // one another. Uses iTime → animated. The priciest of the demos (fbm called

@@ -57,7 +57,7 @@ h1 { font-size: clamp(24px, 2.4vw, 34px); margin-bottom: clamp(14px, 2vw, 26px);
   padding-top: clamp(18px, 2vw, 28px);
 }
 .about p { max-width: 60ch; margin-top: 6px; }
-#status { color: var(--quiet); }
+#author, #status { color: var(--quiet); }
 #status:empty { display: none; }
 .controls { display: grid; gap: 8px; justify-items: end; }
 .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -81,6 +81,7 @@ h1 { font-size: clamp(24px, 2.4vw, 34px); margin-bottom: clamp(14px, 2vw, 26px);
 #gallery a:hover .thumb, #gallery a[aria-current] .thumb { box-shadow: 0 0 0 3px var(--ground), 0 0 0 6px var(--ink); }
 #gallery strong { display: block; margin-top: 12px; font-size: 20px; font-weight: 600; line-height: 1.2; }
 #gallery small { display: block; margin-top: 3px; font-size: 15px; line-height: 1.4; color: var(--quiet); }
+#gallery .author { font-size: 13px; }
 
 /* Install */
 #install { margin-top: clamp(64px, 8vw, 120px); padding-block: clamp(40px, 5vw, 72px); background: var(--raised); }

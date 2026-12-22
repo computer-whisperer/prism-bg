@@ -65,13 +65,32 @@ Each scene spans the desktop. Animation time starts on each output's first
 frame, so a display connected later can be out of phase.
 
 The website in `site/` runs these same files on WebGL2. To add a shader to it,
-give it an entry in `site/scenes.json`, then render its still and check the page
+tag it as described below, add it to `site/scenes.json`, then render its still and check the page
 (this needs Node and Chromium):
 
 ```sh
 node site/stills.mjs my-shader
 node site/build.mjs && python3 -m http.server -d site/dist
 ```
+
+Every example starts with a few `//!` tags, one per line, that say what it is:
+
+```glsl
+//!title Neon Rain
+//!description Droplets slide down glass and bend the city glow behind them.
+//!author GPT-5.5, Claude Opus 4.8, Claude Fable 5
+//!luminance dark
+```
+
+- `title` and `description` are what the website shows. Keep the description to
+  one sentence about what you see; notes on technique go in the comment below.
+- `author` names the model or person who created the shader, then anyone who
+  later changed how it looks. Pure optimizations don't count.
+- `credit` names the original when a shader adapts someone else's, with its
+  license.
+- `luminance` is the only tag prism-bg itself reads (see `--dark-hours`).
+
+A test checks that every example has a title, description and author.
 
 ### Playlist editor
 

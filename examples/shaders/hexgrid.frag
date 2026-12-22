@@ -1,3 +1,6 @@
+//!title Hexgrid
+//!description A pulse ripples outward through glowing hexagons.
+//!author Claude Opus 4.8
 //!luminance dark
 // Glowing hexagonal lattice with a pulse that ripples outward from the center.
 // Each cell lights on its own phase as the wave passes. Uses iTime → animated.

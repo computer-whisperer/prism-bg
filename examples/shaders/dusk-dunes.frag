@@ -1,3 +1,6 @@
+//!title Dusk Dunes
+//!description Dunes recede into warm haze under a low sun.
+//!author Claude Fable 5
 //!luminance bright
 // Dusk dunes: layered dune silhouettes receding into warm evening haze, with a
 // low sun mastered into the HDR headroom. Each layer drifts at its own pace

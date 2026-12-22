@@ -1,3 +1,6 @@
+//!title Warp, Bright
+//!description The same folding ribbons in daylight colours.
+//!author Claude Opus 4.8
 //!luminance bright
 // Domain-warped fbm flow — slow, organic ribbons of color folding through
 // one another. Uses iTime → animated. The priciest of the demos (fbm called

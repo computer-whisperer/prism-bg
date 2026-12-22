@@ -1,3 +1,6 @@
+//!title Orrery
+//!description Small glowing planets trail around a quiet clockwork of orbits.
+//!author Claude Fable 5
 //!luminance dark
 // Orrery: a quiet clockwork of orbits centred on the desktop, each ring
 // carrying a small glowing planet with a fading trail. The orbital plane is

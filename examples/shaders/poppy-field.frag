@@ -1,3 +1,6 @@
+//!title Poppy Field
+//!description Gusts bend the stems and tip the blooms in a botanical print.
+//!author GPT-6.3-Astra
 //!luminance bright
 // Poppy field. Three passes of botanical ink on warm paper. A gust travels
 // along the desktop, bending each stalk and tipping the flower with it.

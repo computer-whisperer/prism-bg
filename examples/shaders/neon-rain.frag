@@ -1,3 +1,6 @@
+//!title Neon Rain
+//!description Droplets slide down glass and bend the city glow behind them.
+//!author GPT-5.5, Claude Opus 4.8, Claude Fable 5
 //!luminance dark
 // Neon rain on glass: falling droplets refract a soft city glow behind them.
 // Uses iTime -> animated wallpaper. Procedural only; no texture channel.

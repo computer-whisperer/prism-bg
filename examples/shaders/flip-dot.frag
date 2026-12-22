@@ -1,3 +1,6 @@
+//!title Flip-Dot
+//!description Dithered swells clatter across a flip-disc wall, and one monitor shows your local time.
+//!author Claude Opus 5.6
 //!luminance dark
 // Flip-Dot. A wall of electromagnetic display discs, each painted yellow on
 // one side. Dithered swells roll across every monitor, and the output below

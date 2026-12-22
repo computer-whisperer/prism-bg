@@ -1,3 +1,6 @@
+//!title Night Ferry
+//!description A ferry crosses a moonlit harbour, breaking up the reflected skyline with its wake.
+//!author GPT-6.3-Astra
 //!luminance dark
 // Night ferry. A harbour at blue hour, with one crossing for the whole
 // desktop. The water reflects the same skyline and boat as the air above.

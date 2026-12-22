@@ -1,3 +1,6 @@
+//!title Koi Garden
+//!description Koi flick their tails as they swim beneath lily pads and pink blooms.
+//!author GPT-6.3-Astra
 //!luminance bright
 // Koi Garden. A sunlit pond seen from above. Each fish follows the
 // tangent of its path, with the stroke growing stronger towards the tail.

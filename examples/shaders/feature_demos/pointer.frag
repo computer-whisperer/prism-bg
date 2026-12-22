@@ -1,8 +1,12 @@
+//!title Pointer
+//!description A soft spotlight follows the cursor and flares while you hold the button.
+//!author Claude Opus 4.8
+//
 // Cursor spotlight — a static, mouse-reactive shader (the Shadertoy iMouse
 // feature). A soft glow tracks the pointer; while the left button is held the
 // glow flares into HDR and concentric rings radiate from the click point.
 //
-//   prism-bg --shader examples/shaders/pointer.frag
+//   prism-bg --shader examples/shaders/feature_demos/pointer.frag
 //
 // MOUSE (iMouse): referencing iMouse makes prism-bg bind a seat pointer and
 // make this surface input-receiving, then redraw it on each pointer event —

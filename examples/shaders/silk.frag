@@ -1,3 +1,6 @@
+//!title Silk
+//!description A soft key light glides along slate-blue satin folds.
+//!author Claude Fable 5
 //!luminance dark
 // Silk: slow satin folds under a single soft key light. A domain-warped height
 // field is shaded as a surface — diffuse from the fold normals plus a tight

@@ -1,3 +1,6 @@
+//!title Metaballs
+//!description Molten blobs orbit, merge and pull apart.
+//!author Claude Opus 4.8
 //!luminance dark
 // Gooey metaballs — soft red/orange blobs that orbit and merge into a molten
 // lava-lamp mass on a near-black field. Uses iTime → animated. Cheap: a fixed

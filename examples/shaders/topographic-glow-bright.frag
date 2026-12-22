@@ -1,3 +1,6 @@
+//!title Topographic Glow, Bright
+//!description The same contours on a warmer, lighter ground.
+//!author GPT-5.5, Claude Opus 4.8
 //!luminance bright
 // Topographic glow (bright): contour lines slide over a living height field,
 // with subtle color shifts and bright survey marks. Uses iTime -> animated.

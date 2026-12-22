@@ -1,8 +1,12 @@
+//!title Spectrum
+//!description Equalizer bars and a bass glow dance to whatever is playing.
+//!author Claude Opus 4.8
+//
 // Audio-reactive spectrum: a glowing equalizer along the bottom plus a
 // bass-driven background bloom. Reads the live spectrum captured from the
 // default audio sink — play something and it dances.
 //
-//   prism-bg --shader examples/shaders/spectrum.frag
+//   prism-bg --shader examples/shaders/feature_demos/spectrum.frag
 //
 // AUDIO UNIFORMS (set 0, binding 0): captured from the default sink's monitor.
 // All values are 0..1. The capture only runs while a shader references them.

@@ -1,3 +1,6 @@
+//!title Clouds
+//!description Slow cumulus drifts across a summer sky.
+//!author Claude Fable 5
 //!luminance bright
 // Clouds: slow cumulus drifting across a summer sky, built from fbm over the
 // checked-in RGBA noise texture instead of ALU hash noise — the worked example

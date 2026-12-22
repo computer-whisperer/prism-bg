@@ -1,3 +1,6 @@
+//!title Prism Lattice
+//!description Chromatic glints travel the edges of a dark crystal lattice.
+//!author GPT-5.5
 //!luminance dark
 // Prism lattice: a dark crystalline triangle field with slow chromatic glints
 // travelling along its edges. Uses iTime -> animated wallpaper.

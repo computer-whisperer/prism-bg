@@ -1,3 +1,6 @@
+//!title Midnight Current
+//!description Luminous flow lines carry flecks of mica through deep water.
+//!author GPT-5.5
 //!luminance dark
 // Midnight current: luminous flow lines drifting through deep blue-black water,
 // with sparse mica-like flecks catching the current. Uses iTime -> animated.

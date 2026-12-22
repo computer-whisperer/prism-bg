@@ -1,3 +1,6 @@
+//!title Voronoi
+//!description Ember and copper cells breathe between hot gold borders.
+//!author Claude Opus 4.8
 //!luminance bright
 // Molten cellular glass with glowing edges — animated Voronoi. Warm ember /
 // copper / gold cells breathe as their feature points drift on sine orbits,

@@ -1,3 +1,6 @@
+//!title Pendulum Wave
+//!description Enamelled pendulums wind from a straight line into snakes and back every five minutes.
+//!author Claude Opus 5.6
 //!luminance bright
 // Pendulum Wave. Enamelled bobs swing from a brass rail, seen from above.
 // Neighbours differ by one swing in five minutes, so a straight line winds

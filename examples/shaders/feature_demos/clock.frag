@@ -1,9 +1,13 @@
+//!title Clock
+//!description An analog wall clock that sweeps through your local time.
+//!author Claude Opus 4.8
+//
 // Analog wall clock — a demo of iDate (local wall-clock time). Three hands
 // sweep over a minimal dial; the second hand moves smoothly because iDate.w
 // carries fractional seconds. Driven entirely by iDate (no iTime), so prism-bg
 // treats it as animated and redraws it continuously to tick.
 //
-//   prism-bg --shader examples/shaders/clock.frag
+//   prism-bg --shader examples/shaders/feature_demos/clock.frag
 //
 // iDate = (year, month [0-11], day-of-month, seconds-since-midnight). Here only
 // the seconds component is used, split into h/m/s angles.

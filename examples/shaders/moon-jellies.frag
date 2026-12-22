@@ -1,3 +1,6 @@
+//!title Moon Jellies
+//!description Translucent jellyfish pulse and drift upward through shafts of blue light.
+//!author GPT-6.3-Astra
 //!luminance dark
 // Moon jellies. A pulse travels from the bell down the trailing arms.
 // Layers rise at different rates through shafts of blue light.

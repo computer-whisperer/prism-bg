@@ -1,3 +1,6 @@
+//!title Highline
+//!description Red gondolas glide over a valley of pines and snowy peaks.
+//!author GPT-6.3-Astra
 //!luminance bright
 // Highline. A scarlet cable car above an alpine valley, in the flat inks
 // of a travel poster. The cable and the wheel trucks use the same curve.

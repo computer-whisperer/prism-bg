@@ -1,3 +1,6 @@
+//!title Signal Weave
+//!description Sparks trace interlaced ribbons of copper and turquoise.
+//!author GPT-6.3-Astra
 //!luminance dark
 // Signal Weave. Copper and turquoise conductors interlace over dark enamel.
 // Glints run along the strands and disappear beneath each crossing.

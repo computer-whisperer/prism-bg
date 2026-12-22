@@ -1,3 +1,6 @@
+//!title Starfield
+//!description Stars drift past at several depths, a few of them bright enough to flare.
+//!author Claude Opus 4.8
 //!luminance dark
 // Deep-sky starfield. Uses iTime → animated. Stars are drawn with a real
 // magnitude distribution — most are faint sharp points, a rare few are bright

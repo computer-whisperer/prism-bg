@@ -1,3 +1,6 @@
+//!title Watercolor
+//!description Washes of pigment bloom slowly across cold-press paper.
+//!author Claude Fable 5
 //!luminance bright
 // Watercolor: translucent washes of pigment blooming slowly across cold-press
 // paper. Each layer is an fbm field cut at a breathing threshold; pigment

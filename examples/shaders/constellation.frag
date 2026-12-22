@@ -1,3 +1,7 @@
+//!title Constellation
+//!description Layers of wired-up stars fall endlessly toward the centre.
+//!author Claude Opus 4.8
+//!credit "The Universe Within" by Martijn Steinrucken (BigWIngs), CC BY-NC-SA
 //!luminance dark
 // Constellation network — parallax layers of drifting nodes wired together with
 // glowing lines, falling endlessly toward the centre of the desktop. Each layer

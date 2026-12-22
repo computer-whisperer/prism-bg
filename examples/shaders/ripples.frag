@@ -1,3 +1,6 @@
+//!title Ripples
+//!description Raindrops send rings across a night-black pool.
+//!author Claude Opus 4.8
 //!luminance dark
 // Rain on dark water — raindrops scattered across a night-black pool, each
 // sending an expanding ring of capillary waves that fades as it spreads; where
