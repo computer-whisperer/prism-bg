@@ -15,7 +15,7 @@ const dist = `${site}dist`;
 const listed = JSON.parse(readFileSync(`${site}scenes.json`, 'utf8'));
 const shipped = readdirSync(`${examples}/shaders`).filter(f => f.endsWith('.frag')).map(f => f.slice(0, -5));
 
-const TAGS = ['title', 'description', 'author', 'credit', 'luminance'];
+const TAGS = ['title', 'description', 'author', 'luminance'];
 function tags(file) {
     const source = readFileSync(`${examples}/shaders/${file}.frag`, 'utf8');
     return Object.fromEntries(TAGS.map(tag => [tag, source.match(new RegExp(`^//!${tag} (.+)$`, 'm'))?.[1].trim() ?? null]));

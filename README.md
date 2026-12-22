@@ -86,8 +86,6 @@ Every example starts with a few `//!` tags, one per line, that say what it is:
   one sentence about what you see; notes on technique go in the comment below.
 - `author` names the model or person who created the shader, then anyone who
   later changed how it looks. Pure optimizations don't count.
-- `credit` names the original when a shader adapts someone else's, with its
-  license.
 - `luminance` is the only tag prism-bg itself reads (see `--dark-hours`).
 
 A test checks that every example has a title, description and author.

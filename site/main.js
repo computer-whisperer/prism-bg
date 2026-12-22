@@ -132,7 +132,7 @@ async function select(next) {
     document.documentElement.dataset.light = scene.luminance ?? 'dark';
     $('title').textContent = scene.title;
     $('description').textContent = scene.description;
-    $('author').textContent = `By ${scene.author}${scene.credit ? `, after ${scene.credit}` : ''}`;
+    $('author').textContent = `By ${scene.author}`;
     $('command').textContent = `prism-bg --shader examples/shaders/${scene.file}.frag --fps 30`;
     $('source').href = `${REPO}/blob/main/examples/shaders/${scene.file}.frag`;
     live.setAttribute('aria-label', `${scene.title}. ${scene.description}`);
