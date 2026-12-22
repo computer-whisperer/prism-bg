@@ -37,6 +37,9 @@ prism-bg -o DP-1 -i left.avif -m fill -o DP-2 -c 002030
 
 ### Live backgrounds
 
+Watch them all in your browser at
+[computer-whisperer.github.io/prism-bg](https://computer-whisperer.github.io/prism-bg/).
+
 From the repository root, play one scene or rotate through the sample playlist.
 
 ```sh
@@ -60,6 +63,15 @@ prism-bg --list examples/live.txt --rotate-every 5m --fade 2s --fps 30
 
 Each scene spans the desktop. Animation time starts on each output's first
 frame, so a display connected later can be out of phase.
+
+The website in `site/` runs these same files on WebGL2. To add a shader to it,
+give it an entry in `site/scenes.json`, then render its still and check the page
+(this needs Node and Chromium):
+
+```sh
+node site/stills.mjs my-shader
+node site/build.mjs && python3 -m http.server -d site/dist
+```
 
 ### Playlist editor
 

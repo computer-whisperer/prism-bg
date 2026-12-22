@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prism-bg live wallpapers</title>
+<meta name="description" content="Shader wallpapers for Wayland that span every monitor. Watch them all run live in your browser.">
+<meta property="og:title" content="prism-bg live wallpapers">
+<meta property="og:description" content="Shader wallpapers for Wayland that span every monitor. Watch them all run live in your browser.">
+<meta property="og:image" content="https://computer-whisperer.github.io/prism-bg/stills/murmuration.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='3' width='9' height='26' fill='%23e8663d'/%3E%3Crect x='12' y='9' width='19' height='14' fill='%232f7f8f'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;600&family=Fira+Code&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header>
+  <a class="name" href="./">prism-bg</a>
+  <nav>
+    <a href="#scenes">Scenes</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/computer-whisperer/prism-bg">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section id="stage" aria-label="Live preview">
+    <h1>Live wallpapers for Wayland that span every monitor</h1>
+    <div id="space"><div id="wall"><canvas id="live" role="img"></canvas></div></div>
+    <div class="caption">
+      <div class="about">
+        <h2 id="title"></h2>
+        <p id="blurb"></p>
+        <p id="status" role="status"></p>
+      </div>
+      <div class="controls">
+        <fieldset id="layouts"><legend class="hidden">Monitor layout</legend></fieldset>
+        <div class="buttons">
+          <button id="previous" type="button">Previous</button>
+          <button id="next" type="button">Next</button>
+          <button id="play" type="button">Pause</button>
+          <button id="fullscreen" type="button">Full screen</button>
+        </div>
+      </div>
+      <div class="command">
+        <code id="command"></code>
+        <button class="copy" type="button" data-copy="command">Copy</button>
+        <a id="source">View shader</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="scenes">
+    <div class="heading">
+      <h2>All scenes</h2>
+      <fieldset id="filter">
+        <legend class="hidden">Show</legend>
+        <label><input type="radio" name="light" value="" checked><span>All</span></label>
+        <label><input type="radio" name="light" value="bright"><span>Bright</span></label>
+        <label><input type="radio" name="light" value="dark"><span>Dark</span></label>
+      </fieldset>
+    </div>
+    <ul id="gallery"></ul>
+    <noscript><p>The scenes run in JavaScript and WebGL2. You can also <a href="https://github.com/computer-whisperer/prism-bg/tree/main/examples/shaders">read the shaders on GitHub</a>.</p></noscript>
+  </section>
+
+  <section id="install">
+    <h2>Put them on your desktop</h2>
+    <div class="columns">
+      <div>
+        <p>prism-bg is a wallpaper client written in Rust. Build it, then play one scene or rotate through a list.</p>
+        <div class="listing">
+          <pre id="build">git clone https://github.com/computer-whisperer/prism-bg
+cd prism-bg
+cargo build --release
+target/release/prism-bg --list examples/live.txt \
+  --rotate-every 5m --fade 2s --fps 30</pre>
+          <button class="copy" type="button" data-copy="build">Copy</button>
+        </div>
+        <p>You need a Vulkan driver with DMA-BUF export, and a compositor with <code>wlr-layer-shell</code>, <code>wp_viewporter</code> and <code>zwp_linux_dmabuf_v1</code>, such as Sway or <a href="https://github.com/computer-whisperer/prism">prism</a>. The build also needs clang, pkg-config, libdav1d, PipeWire, Wayland, libxkbcommon and shaderc.</p>
+      </div>
+      <dl>
+        <dt>HDR highlights</dt>
+        <dd>This page is SDR. On an HDR monitor with a color-managed compositor, suns, sparks and molten gold go brighter than white.</dd>
+        <dt>Bright by day, dark by night</dt>
+        <dd>Add <code>--dark-hours 19:00-07:00</code> and the playlist prefers dark scenes in the evening. This page chose its opening scene the same way.</dd>
+        <dt>Your own shaders</dt>
+        <dd>A wallpaper is one GLSL file. It can use its previous frame, extra passes, textures, the mouse, the clock and the sound that is playing. <a href="https://github.com/computer-whisperer/prism-bg#options">The README describes the format</a>.</dd>
+      </dl>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>The files running here are the <a href="https://github.com/computer-whisperer/prism-bg/tree/main/examples/shaders">example shaders from the repository</a>, translated to WebGL2 as the page loads. MIT or Apache-2.0.</p>
+</footer>
+</body>
+</html>
