@@ -326,8 +326,8 @@ impl SpectrumProcessor {
 
             // Peak magnitude in the band → dB → normalized 0..1.
             let mut peak = 0.0_f32;
-            for i in lo..hi {
-                peak = peak.max(self.scratch[i].norm());
+            for c in self.scratch.iter().take(hi).skip(lo) {
+                peak = peak.max(c.norm());
             }
             let mag = peak / (FFT_SIZE as f32 * 0.5);
             let db = 20.0 * mag.max(1e-6).log10();
