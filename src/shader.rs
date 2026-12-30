@@ -22,6 +22,7 @@
 //! [`usage_scan_source`]). `iMouse` is event-driven, not self-advancing: a
 //! static mouse shader repaints only on pointer input.
 
+use std::cell::Cell;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -48,6 +49,7 @@ use crate::gpu::{
     AudioUniforms, Gpu, RenderTarget, ShaderRenderer, ShaderUniforms, TextureData, Transition,
     RENDER_DRM_FOURCC,
 };
+use crate::visibility::SurfaceVisibility;
 
 /// Number of dmabuf targets cycled per surface. Three lets the GPU render
 /// the next frame while the compositor still references the current one
@@ -180,6 +182,10 @@ struct RingTarget {
     /// True when the buffer is free to render into (not held by the
     /// compositor). Starts free; cleared on attach, set on `wl_buffer.release`.
     available: Arc<AtomicBool>,
+    /// The target has been rendered in full at least once, so every pixel
+    /// holds something we drew. A partial (occlusion-culled) render keeps the
+    /// pixels it skips, which is only presentable once this is true.
+    drawn_full: Cell<bool>,
 }
 
 /// An in-progress cross-blur-dissolve between the previous source (`outgoing`)
@@ -740,8 +746,14 @@ impl ShaderSurface {
     ) {
         // Snapshot the outgoing source's clock before it's reset for the
         // incoming, so a departing animated shader keeps advancing mid-dissolve.
+        // Not when an earlier swap is still waiting to be rendered (a hidden
+        // surface draws nothing, so swaps pile up): the source on screen is
+        // still the one that swap snapshotted, and the clock here now belongs
+        // to a source that never ran.
         if fade.is_some() {
-            self.outgoing_timing = Some((self.started, self.last_time, self.frame_count));
+            if !self.source_dirty {
+                self.outgoing_timing = Some((self.started, self.last_time, self.frame_count));
+            }
             self.pending_fade = fade;
         }
         self.spec = src.graph;
@@ -883,6 +895,9 @@ impl ShaderSurface {
         intent: Intent,
         // Build renderers with GPU render-time profiling (`--profile-gpu`).
         profile: bool,
+        // Occlusion culling (`None`: untracked, draw everything). The caller
+        // does not call this at all while the surface is reported hidden.
+        visibility: Option<&SurfaceVisibility>,
     ) -> Result<bool> {
         if size.0 == 0 || size.1 == 0 {
             return Ok(false);
@@ -895,7 +910,12 @@ impl ShaderSurface {
         // keeps a cap that's near a vsync divisor (e.g. 30 on 60Hz) from
         // jittering down to the next-lower divisor; the cost is a hair of
         // overshoot, never undershoot.
-        if let (Some(min), Some(last)) = (self.min_interval, self.last_render) {
+        //
+        // A newly announced region overrides the cap once: the area it exposes
+        // holds pixels of any age, and they would sit on screen until the cap
+        // next allows a render.
+        let exposed = visibility.is_some_and(|v| v.fresh());
+        if let (Some(min), Some(last), false) = (self.min_interval, self.last_render, exposed) {
             if last.elapsed() < min.mul_f64(0.95) {
                 surface.frame(qh, surface.clone());
                 surface.commit();
@@ -951,6 +971,14 @@ impl ShaderSurface {
             if let Some(st) = self.state.as_mut() {
                 if !st.ring.is_empty() {
                     self.load_generation += 1;
+                    // The ring still holds the old source's frames. Have each
+                    // target drawn in full by the new one before any partial
+                    // (occlusion-culled) render: otherwise the pixels a partial
+                    // render keeps are the previous wallpaper's, and a reveal
+                    // flashes it.
+                    for t in &st.ring {
+                        t.drawn_full.set(false);
+                    }
                     let mut incoming =
                         ShaderRenderer::new(gpu, &self.spec, &self.textures, RING, profile)?;
                     incoming.resize(gpu, st.size.0, st.size.1)?;
@@ -1057,6 +1085,28 @@ impl ShaderSurface {
             ..
         } = st;
         let rt = &ring[idx];
+        // The rectangles to shade, when only part of the surface is visible.
+        // A target never drawn in full renders in full first (the pixels a
+        // partial render skips must be ours), and so does every dissolve frame
+        // (the blend composites whole frames).
+        let partial: Option<Vec<vk::Rect2D>> = visibility
+            .filter(|_| rt.drawn_full.get() && transition.is_none())
+            .and_then(|v| v.region().to_buffer(logical, size))
+            .map(|rects| {
+                rects
+                    .iter()
+                    .map(|r| vk::Rect2D {
+                        offset: vk::Offset2D {
+                            x: r.x as i32,
+                            y: r.y as i32,
+                        },
+                        extent: vk::Extent2D {
+                            width: r.w,
+                            height: r.h,
+                        },
+                    })
+                    .collect()
+            });
         let mut transition_done = false;
         match (transition.as_mut(), blend.as_mut()) {
             (Some(tr), Some(blend)) => {
@@ -1094,7 +1144,14 @@ impl ShaderSurface {
             }
             _ => {
                 renderer
-                    .render(idx, &rt.target, rt.framebuffer, &uniforms, audio)
+                    .render(
+                        idx,
+                        &rt.target,
+                        rt.framebuffer,
+                        &uniforms,
+                        audio,
+                        partial.as_deref(),
+                    )
                     .context("rendering shader frame")?;
             }
         }
@@ -1106,7 +1163,30 @@ impl ShaderSurface {
         self.last_render = Some(Instant::now());
         viewport.set_source(-1.0, -1.0, -1.0, -1.0);
         viewport.set_destination(logical.0 as i32, logical.1 as i32);
-        surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        match &partial {
+            // Only what was redrawn changed. (The skipped pixels differ from
+            // the previous buffer's too, but they are hidden; they are damaged
+            // by the render that follows their reveal.)
+            Some(rects) => {
+                for r in rects {
+                    surface.damage_buffer(
+                        r.offset.x,
+                        r.offset.y,
+                        r.extent.width as i32,
+                        r.extent.height as i32,
+                    );
+                }
+            }
+            None => {
+                rt.drawn_full.set(true);
+                surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+            }
+        }
+        // This buffer is current inside the latest region (or everywhere):
+        // tell the compositor so, ahead of the commit that carries it.
+        if let Some(v) = visibility {
+            v.rendered();
+        }
         // Request a callback before every commit — animation continuation when
         // the surface is visible (`App::frame` re-renders only while
         // `needs_redraw()`), and a liveness probe otherwise: a callback the
@@ -1159,6 +1239,7 @@ impl ShaderSurface {
                 framebuffer,
                 buffer,
                 available,
+                drawn_full: Cell::new(false),
             });
         }
         // Multi-pass / feedback shaders: (re)create the ping-pong buffer

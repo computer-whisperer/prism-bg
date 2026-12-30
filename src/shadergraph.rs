@@ -67,6 +67,13 @@ pub struct PassSpec {
     /// Full fragment GLSL (shared `//!common` code already prepended).
     pub glsl: String,
     pub channels: Vec<Channel>,
+    /// Buffer passes only: the author declared (metadata `cull`) that this
+    /// buffer may skip the parts of the wallpaper hidden behind windows. Off
+    /// by default, because a buffer carries state between frames and is read
+    /// with kernels that reach past the visible area — hidden texels go stale,
+    /// and only the author knows whether the effect tolerates that. The image
+    /// pass is stateless and always culled, whatever this says.
+    pub cull: bool,
 }
 
 /// How the final, displayed pass is produced.
@@ -111,6 +118,25 @@ struct RawMeta {
     /// as a buffer.
     #[serde(default)]
     textures: HashMap<String, RawTexture>,
+    /// Buffers that may be occlusion-culled: `true` for all of them, or a list
+    /// of buffer names. See [`PassSpec::cull`].
+    #[serde(default)]
+    cull: RawCull,
+}
+
+/// The `cull` metadata value: `true`/`false` for every buffer, or the names of
+/// the buffers it applies to.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawCull {
+    All(bool),
+    Named(Vec<String>),
+}
+
+impl Default for RawCull {
+    fn default() -> Self {
+        RawCull::All(false)
+    }
 }
 
 /// A `textures` map value: either a bare path string (raw sampling, the default)
@@ -143,6 +169,9 @@ pub fn parse(source: &str) -> Result<GraphSpec> {
                     index: 0,
                     source: ChannelSource::SelfPrev,
                 }],
+                // Feedback state: never culled without the author's say-so,
+                // and this shorthand has no metadata to say it in.
+                cull: false,
             }],
             textures: Vec::new(),
             image: ImageSpec::ImplicitBlit(0),
@@ -156,6 +185,7 @@ pub fn parse(source: &str) -> Result<GraphSpec> {
             name: "image".into(),
             glsl: source.to_string(),
             channels: Vec::new(),
+            cull: false,
         }),
     })
 }
@@ -267,9 +297,22 @@ fn parse_multipass(source: &str, meta_json: &str) -> Result<GraphSpec> {
                 name: "image".into(),
                 glsl: source.to_string(),
                 channels: resolve("image", true)?,
+                cull: false,
             }),
         });
     }
+
+    if let RawCull::Named(names) = &meta.cull {
+        for name in names {
+            if !index_of.contains_key(name.as_str()) {
+                bail!("metadata \"cull\" names {name:?}, which is not a declared buffer");
+            }
+        }
+    }
+    let cull = |name: &str| match &meta.cull {
+        RawCull::All(all) => *all,
+        RawCull::Named(names) => names.iter().any(|n| n == name),
+    };
 
     let mut buffers = Vec::with_capacity(meta.buffers.len());
     for name in &meta.buffers {
@@ -280,6 +323,7 @@ fn parse_multipass(source: &str, meta_json: &str) -> Result<GraphSpec> {
             name: name.clone(),
             glsl: concat_glsl(common, body),
             channels: resolve(name, false)?,
+            cull: cull(name),
         });
     }
 
@@ -290,6 +334,7 @@ fn parse_multipass(source: &str, meta_json: &str) -> Result<GraphSpec> {
         name: "image".into(),
         glsl: concat_glsl(common, image_body),
         channels: resolve("image", true)?,
+        cull: false,
     });
 
     Ok(GraphSpec {
@@ -368,6 +413,49 @@ mod tests {
         assert_eq!(g.buffers[0].channels.len(), 1);
         assert_eq!(g.buffers[0].channels[0].source, ChannelSource::SelfPrev);
         assert!(matches!(g.image, ImageSpec::ImplicitBlit(0)));
+    }
+
+    /// A two-buffer shader with the given extra metadata (e.g. a `cull` key).
+    fn two_buffers(extra: &str) -> String {
+        format!(
+            r#"/*!prism
+{{ "buffers": ["a", "b"], "channels": {{ "image": {{"0": "a"}} }}{extra} }}
+*/
+//!pass a
+#version 450
+void main(){{}}
+//!pass b
+#version 450
+void main(){{}}
+//!pass image
+#version 450
+void main(){{}}
+"#
+        )
+    }
+
+    #[test]
+    fn buffers_are_not_culled_unless_declared() {
+        let cull = |extra: &str| -> Vec<bool> {
+            let g = parse(&two_buffers(extra)).unwrap();
+            g.buffers.iter().map(|b| b.cull).collect()
+        };
+        assert_eq!(cull(""), [false, false]);
+        assert_eq!(cull(r#", "cull": false"#), [false, false]);
+        assert_eq!(cull(r#", "cull": true"#), [true, true]);
+        assert_eq!(cull(r#", "cull": ["b"]"#), [false, true]);
+        // The zero-config feedback shorthand has nowhere to declare it.
+        let g = parse("#version 450\nuniform sampler2D iPrevFrame;\nvoid main(){}").unwrap();
+        assert!(!g.buffers[0].cull);
+    }
+
+    #[test]
+    fn cull_naming_an_unknown_buffer_is_an_error() {
+        let err = parse(&two_buffers(r#", "cull": ["c"]"#)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("not a declared buffer"),
+            "{err:#}"
+        );
     }
 
     #[test]

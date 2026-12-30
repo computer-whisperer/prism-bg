@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="prism_surface_visibility_v1">
+  <description summary="visible-region hints for surfaces">
+    Tells a client which parts of a surface are not hidden behind opaque
+    content, so a client whose cost is per pixel can skip rendering the hidden
+    parts. The region is a hint: the compositor may present any part of the
+    surface at any time, and may always report more as visible than really is.
+    Reporting less than is visible produces stale pixels, so compositors err
+    toward visible.
+  </description>
+
+  <interface name="prism_surface_visibility_manager_v1" version="1">
+    <enum name="error">
+      <entry name="already_exists" value="0"
+             summary="the surface already has a visibility object"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Visibility objects created through the manager stay valid.
+      </description>
+    </request>
+
+    <request name="get_surface_visibility">
+      <description summary="track a surface's visible region">
+        Works for any wl_surface regardless of role. Until the first region
+        event the whole surface counts as visible.
+      </description>
+      <arg name="id" type="new_id" interface="prism_surface_visibility_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="prism_surface_visibility_v1" version="1">
+    <enum name="error">
+      <entry name="invalid_serial" value="0"
+             summary="ack_region named a serial that was never sent"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop tracking">
+        The surface's valid region reverts to the whole surface on the next
+        wl_surface.commit.
+      </description>
+    </request>
+
+    <event name="region">
+      <description summary="the visible region changed">
+        rects is an array of int32 quadruples (x, y, width, height) in the
+        host's byte order, in surface-local coordinates, the space
+        wl_surface.damage uses. The rectangles do not overlap. They replace
+        the previous region entirely. An empty array means the surface is
+        completely hidden. Rectangles may extend past the surface; clients
+        clip. One rectangle covering the surface (0, 0, INT32_MAX, INT32_MAX
+        is allowed) means fully visible.
+
+        Content outside the region is not expected to be current, but clients
+        keep whatever they last drew there rather than clearing it: on a
+        sudden reveal the compositor shows those pixels until the client
+        catches up.
+
+        Sent before the wl_surface.frame callbacks of the same output frame,
+        and re-sent whenever the surface's size changes while the region is
+        partial.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="rects" type="array"/>
+    </event>
+
+    <request name="ack_region">
+      <description summary="declare which region the next commit honours">
+        Double-buffered, applied on the next wl_surface.commit, and sticky
+        until replaced: from that commit on, the surface's content is current
+        at least inside the region sent with this serial (the surface's "valid
+        region"). A surface that never acks is valid everywhere.
+
+        The serial must be one a region event on this object carried. A
+        compositor may forget serials older than the most recent one the
+        client acked; acking a forgotten serial leaves the valid region
+        unchanged.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+  </interface>
+</protocol>

@@ -45,7 +45,7 @@ impl Previews {
                 date: crate::shader::local_date(),
                 ..ShaderUniforms::zeroed()
             };
-            renderer.render_to(0, RenderDest::Preview(&target), &uniforms, &audio)?;
+            renderer.render_to(0, RenderDest::Preview(&target), &uniforms, &audio, None)?;
         }
         // SAFETY: slot zero was just submitted. Its fence and the transfer→host
         // barrier make the coherent mapping readable through the end of the copy.

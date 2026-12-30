@@ -28,6 +28,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32.12", features = ["client", "staging"] }
+# Bindings for prism's own `prism_surface_visibility_v1` (protocols/), which no
+# published crate carries: generated at build time by the scanner macros, whose
+# output names `wayland_backend` directly.
+wayland-scanner = "0.31"
+wayland-backend = "0.3"
 
 # image decoding. `png` is used directly (cICP/iCCP/gAMA/cHRM access);
 # jxl-oxide likewise for its native color encoding metadata. The `image`

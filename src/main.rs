@@ -16,6 +16,7 @@ mod gui;
 mod playlist;
 mod shader;
 mod shadergraph;
+mod visibility;
 mod watch;
 
 use std::collections::HashMap;

@@ -58,6 +58,8 @@ use crate::decode::DecodedImage;
 use crate::gpu::GpuPool;
 use crate::playlist::Playlist;
 use crate::shader::{DmabufState, ShaderSurface, Tiling};
+use crate::visibility::protocol::prism_surface_visibility_v1::PrismSurfaceVisibilityV1;
+use crate::visibility::{PrismSurfaceVisibilityManagerV1, SurfaceVisibility, VisibleRegion};
 use std::time::{Duration, Instant};
 
 /// Image identity for deduplication: path + effective luminance treatment
@@ -230,14 +232,21 @@ struct Wallpaper {
     output: wl_output::WlOutput,
     name: String,
     spec: OutputSpec,
+    /// Which parts of the surface the compositor reports visible, tracked only
+    /// while the wallpaper is an animated shader (the one case that redraws
+    /// continuously) on a compositor with `prism_surface_visibility_v1`. See
+    /// [`App::sync_visibility`]. Declared before `layer` so it is destroyed
+    /// ahead of the surface it tracks.
+    visibility: Option<SurfaceVisibility>,
     layer: LayerSurface,
     viewport: WpViewport,
     color: Color,
     /// Image preparation failed; don't retry every service pass.
     broken: bool,
     /// The frame callback armed by the last committed render is still
-    /// unanswered. The compositor withholds callbacks from occluded and
-    /// DPMS-off surfaces, so a lingering `true` means "not visible":
+    /// unanswered. Compositors withhold (wlroots) or throttle to about 1 Hz
+    /// (prism, niri) callbacks for occluded surfaces and send none to a
+    /// DPMS-off output, so a lingering `true` means "not visible":
     /// [`App::rotate`] defers rotation ticks instead of decoding + rendering
     /// invisibly. Set after each [`ShaderSurface::render_frame`] commit,
     /// cleared in [`App::frame`].
@@ -264,6 +273,16 @@ struct Wallpaper {
     shader: Option<ShaderSurface>,
     /// Per-output GPU render-time profiling window (unused unless `--profile-gpu`).
     profile_state: ProfileState,
+}
+
+impl Wallpaper {
+    /// The compositor reports nothing of this surface on screen. Always false
+    /// for an untracked surface (see [`Wallpaper::visibility`]).
+    fn hidden(&self) -> bool {
+        self.visibility
+            .as_ref()
+            .is_some_and(|v| v.region().is_hidden())
+    }
 }
 
 /// Drives one output's GPU-profiling report window. The samples themselves live
@@ -299,6 +318,9 @@ pub struct App {
     /// input region so they stay click-through, as a wallpaper should).
     wants_mouse: bool,
     pub color: Option<ColorState>,
+    /// `prism_surface_visibility_v1`, when the compositor has it: animated
+    /// wallpapers then shade only what windows don't cover.
+    visibility_manager: Option<PrismSurfaceVisibilityManagerV1>,
     pub intent: Intent,
     /// GPU render-time profiling mode (`--profile-gpu[-every]`); `Off` by default.
     profile: ProfileMode,
@@ -377,6 +399,24 @@ impl App {
             c
         };
 
+        let visibility_manager = if std::env::var_os(crate::visibility::DISABLE_ENV).is_some() {
+            tracing::info!(
+                "{} set; occlusion culling disabled",
+                crate::visibility::DISABLE_ENV
+            );
+            None
+        } else {
+            globals
+                .bind::<PrismSurfaceVisibilityManagerV1, App, ()>(qh, 1..=1, ())
+                .ok()
+        };
+        if visibility_manager.is_some() {
+            tracing::info!(
+                "compositor reports surface visibility; animated wallpapers render only \
+                 where windows don't cover them"
+            );
+        }
+
         // Every non-solid wallpaper now renders on the GPU (images as a
         // degenerate shader graph, shaders directly), so the GPU backend and
         // dmabuf import are needed whenever any spec draws something.
@@ -453,6 +493,7 @@ impl App {
             pointers: Vec::new(),
             wants_mouse,
             color,
+            visibility_manager,
             intent: args.intent,
             profile: args.profile,
             dark_hours: args.dark_hours,
@@ -597,6 +638,7 @@ impl App {
             output,
             name,
             spec,
+            visibility: None,
             layer,
             viewport,
             color,
@@ -1056,6 +1098,14 @@ impl App {
             None => return Ok(()), // feedback pending
         };
 
+        // Nothing of this surface is on screen: render nothing. The region
+        // event that reveals it restarts drawing ([`Self::on_visible_region`]);
+        // whatever this draw was for (a source swap, a resize) is applied then.
+        self.sync_visibility(qh, index);
+        if self.wallpapers[index].hidden() {
+            return Ok(());
+        }
+
         // Where this output sits in the global cluster, so the shader can
         // tile continuously across the workspace. Computed before the `gpus`
         // mut borrow below, since it reads `output_state` immutably.
@@ -1099,11 +1149,97 @@ impl App {
             color,
             intent,
             profile,
+            wp.visibility.as_ref(),
         )?;
         if armed {
             wp.frame_pending = true;
         }
         Ok(())
+    }
+
+    /// Track the wallpaper's visible region exactly while it is an animated
+    /// shader. Static content (an image, a static shader) renders once, so
+    /// there is nothing to save, and an untracked surface costs the compositor
+    /// and us no region traffic; it simply counts as fully visible. Run before
+    /// every draw, which follows every source change.
+    fn sync_visibility(&mut self, qh: &QueueHandle<App>, index: usize) {
+        let wp = &mut self.wallpapers[index];
+        let animated = wp.shader.as_ref().is_some_and(|s| s.animated());
+        match (&self.visibility_manager, animated, wp.visibility.is_some()) {
+            (Some(manager), true, false) => {
+                wp.visibility = Some(SurfaceVisibility::new(manager, wp.layer.wl_surface(), qh));
+            }
+            (_, false, true) => wp.visibility = None,
+            _ => {}
+        }
+    }
+
+    /// A `region` event: the compositor's new account of what is visible of a
+    /// wallpaper. The next render honours it. A surface that was completely
+    /// hidden stopped drawing and has no frame callback in flight to wake it,
+    /// so its reveal restarts the animation here.
+    pub(crate) fn on_visible_region(
+        &mut self,
+        qh: &QueueHandle<App>,
+        proxy: &PrismSurfaceVisibilityV1,
+        serial: u32,
+        region: VisibleRegion,
+    ) {
+        let Some(i) = self
+            .wallpapers
+            .iter()
+            .position(|w| w.visibility.as_ref().is_some_and(|v| v.is(proxy)))
+        else {
+            return; // an event for an object we already destroyed
+        };
+        let wp = &mut self.wallpapers[i];
+        tracing::debug!(target: "visibility", output = wp.name, serial, ?region, "visible region");
+        let was_hidden = wp.hidden();
+        if let Some(v) = wp.visibility.as_mut() {
+            v.update(serial, region);
+        }
+        if was_hidden && !wp.hidden() && !wp.frame_pending {
+            self.tick(qh, i);
+        }
+    }
+
+    /// One step of a wallpaper known to be on screen: run a rotation that was
+    /// deferred while it wasn't, then draw the next frame if it animates.
+    /// Called from its frame callback, and from the region event that reveals
+    /// a hidden surface.
+    fn tick(&mut self, qh: &QueueHandle<App>, i: usize) {
+        // Completely hidden: stop here, arming nothing. Drawing resumes from
+        // the region event that reveals it.
+        if self.wallpapers[i].hidden() {
+            return;
+        }
+        // A rotation tick deferred while this playlist's outputs were all
+        // invisible runs now that one is provably visible. It must run before
+        // the animation redraw below: the redraw re-arms `frame_pending`, and
+        // rotate()'s starvation gate would then re-defer — on every callback,
+        // forever, since a visible animated shader always has a callback in
+        // flight.
+        if let Some(p) = self.wallpapers[i].spec.playlist {
+            if self.playlists[p].rotation_deferred {
+                self.playlists[p].rotation_deferred = false;
+                self.rotate(qh, p);
+            }
+        }
+        // If the rotation just committed on this surface (shader swaps and
+        // cached images start their dissolve with an immediate draw),
+        // `frame_pending` is set again and a callback is armed — drawing
+        // once more would leave two callbacks in flight, doubling frame
+        // traffic from then on. A rotation still waiting on image prep
+        // commits nothing, and the outgoing shader keeps animating.
+        let animate = !self.wallpapers[i].frame_pending
+            && !self.wallpapers[i].broken
+            && self.wallpapers[i]
+                .shader
+                .as_ref()
+                .is_some_and(|s| s.needs_redraw());
+        if animate {
+            self.draw(qh, i);
+        }
     }
 
     /// This output's placement in the global cluster bounding box, for shader
@@ -1191,10 +1327,10 @@ impl App {
     /// still validated synchronously (a cheap parse) so a broken shader entry is
     /// skipped immediately.
     ///
-    /// While every output showing the playlist is frame-callback-starved
-    /// (occluded or DPMS-off), the tick is deferred instead: no decode, no
-    /// render, one remembered rotation applied by [`Self::frame`] when a
-    /// callback next arrives — so wake starts a fresh dissolve rather than
+    /// While every output showing the playlist is invisible — frame-callback-
+    /// starved (occluded or DPMS-off) or reported completely hidden — the tick
+    /// is deferred instead: no decode, no render, one remembered rotation
+    /// applied by [`Self::tick`] when one is next seen — so wake starts a fresh dissolve rather than
     /// having rotated invisibly all night. (Visible animated shaders usually
     /// have a callback in flight too, so this can defer a tick on a live
     /// surface — it's then applied milliseconds later, on that callback.)
@@ -1204,14 +1340,11 @@ impl App {
         for wp in &self.wallpapers {
             if wp.spec.playlist == Some(idx) {
                 showing_any = true;
-                all_starved &= wp.frame_pending;
+                all_starved &= wp.frame_pending || wp.hidden();
             }
         }
         if showing_any && all_starved {
-            tracing::debug!(
-                playlist = idx,
-                "all outputs callback-starved; deferring rotation"
-            );
+            tracing::debug!(playlist = idx, "no output visible; deferring rotation");
             self.playlists[idx].rotation_deferred = true;
             return;
         }
@@ -1374,43 +1507,17 @@ impl CompositorHandler for App {
 
     fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, surface: &WlSurface, _: u32) {
         // Every committed render arms one callback (see `render_frame`).
-        // Animated shader wallpapers re-render here, arming the next one; an
-        // occluded surface gets no callbacks, so animation pauses (and with
-        // it the GPU cost) until it's visible again. For static content the
-        // callback just clears `frame_pending` — the liveness probe.
+        // Animated shader wallpapers re-render from it, arming the next one;
+        // an occluded surface gets none (or about one a second), so animation
+        // and its GPU cost pause until it's visible again. For static content
+        // the callback just clears `frame_pending` — the liveness probe.
         if let Some(i) = self
             .wallpapers
             .iter()
             .position(|w| w.layer.wl_surface() == surface)
         {
             self.wallpapers[i].frame_pending = false;
-            // A rotation tick deferred while this playlist's outputs were all
-            // callback-starved runs now that one is provably visible. It must
-            // run before the animation redraw below: the redraw re-arms
-            // `frame_pending`, and rotate()'s starvation gate would then
-            // re-defer — on every callback, forever, since a visible animated
-            // shader always has a callback in flight.
-            if let Some(p) = self.wallpapers[i].spec.playlist {
-                if self.playlists[p].rotation_deferred {
-                    self.playlists[p].rotation_deferred = false;
-                    self.rotate(qh, p);
-                }
-            }
-            // If the rotation just committed on this surface (shader swaps and
-            // cached images start their dissolve with an immediate draw),
-            // `frame_pending` is set again and a callback is armed — drawing
-            // once more would leave two callbacks in flight, doubling frame
-            // traffic from then on. A rotation still waiting on image prep
-            // commits nothing, and the outgoing shader keeps animating.
-            let animate = !self.wallpapers[i].frame_pending
-                && !self.wallpapers[i].broken
-                && self.wallpapers[i]
-                    .shader
-                    .as_ref()
-                    .is_some_and(|s| s.needs_redraw());
-            if animate {
-                self.draw(qh, i);
-            }
+            self.tick(qh, i);
         }
     }
 

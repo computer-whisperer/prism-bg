@@ -292,6 +292,14 @@ pub struct Gpu {
     /// source swaps — letting a rotation reuse the ring's framebuffers without a
     /// `device_wait_idle` + recreate. Destroyed in [`Drop`].
     pub present_pass: vk::RenderPass,
+    /// The content-preserving twins of [`Self::present_pass`] and of the
+    /// offscreen buffer pass, for partial redraws (occlusion culling): they
+    /// load instead of clearing, so pixels outside the drawn rectangles keep
+    /// what was last rendered there. Render-pass compatible with their full
+    /// twins (identical but for load op and initial layout), so they share
+    /// pipelines and framebuffers.
+    pub present_load_pass: vk::RenderPass,
+    pub offscreen_load_pass: vk::RenderPass,
     /// Cached memory properties for [`Self::find_memory_type`].
     memory_properties: vk::PhysicalDeviceMemoryProperties,
     /// Loader for `VK_EXT_image_drm_format_modifier` device functions.
@@ -344,9 +352,26 @@ impl Gpu {
         let command_pool = unsafe { device.create_command_pool(&pool_info, None) }
             .context("creating command pool")?;
 
-        // One present render pass for the device's lifetime (see field doc).
-        let present_pass = match create_present_render_pass(&device) {
-            Ok(rp) => rp,
+        // The device-lifetime render passes (see field docs): the present pass
+        // and the two content-preserving passes partial redraws use.
+        let passes = (|| {
+            let present = create_present_render_pass(&device, false)?;
+            let present_load = create_present_render_pass(&device, true).inspect_err(|_| {
+                // SAFETY: created just above, unused.
+                unsafe { device.destroy_render_pass(present, None) }
+            })?;
+            let offscreen_load = ShaderRenderer::create_offscreen_render_pass(&device, true)
+                .inspect_err(|_| {
+                    // SAFETY: created just above, unused.
+                    unsafe {
+                        device.destroy_render_pass(present, None);
+                        device.destroy_render_pass(present_load, None);
+                    }
+                })?;
+            Ok((present, present_load, offscreen_load))
+        })();
+        let (present_pass, present_load_pass, offscreen_load_pass) = match passes {
+            Ok(p) => p,
             Err(e) => {
                 // SAFETY: pool + device created just above; nothing in flight.
                 unsafe {
@@ -386,6 +411,8 @@ impl Gpu {
             queue,
             command_pool,
             present_pass,
+            present_load_pass,
+            offscreen_load_pass,
             memory_properties,
             drm_modifier_fn,
             external_memory_fd_fn,
@@ -460,6 +487,10 @@ impl Drop for Gpu {
         unsafe {
             let _ = self.device.device_wait_idle();
             self.device.destroy_render_pass(self.present_pass, None);
+            self.device
+                .destroy_render_pass(self.present_load_pass, None);
+            self.device
+                .destroy_render_pass(self.offscreen_load_pass, None);
             self.device.destroy_command_pool(self.command_pool, None);
             self.device.destroy_device(None);
         }
@@ -509,6 +540,25 @@ impl RenderTarget {
         height: u32,
         candidates: &[(u64, u32)],
     ) -> Result<RenderTarget> {
+        Self::allocate(
+            gpu,
+            width,
+            height,
+            candidates,
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+        )
+    }
+
+    /// [`Self::new`] with the memory properties spelled out. Production
+    /// targets are device-local; the pixel-checking tests ask for host-visible
+    /// memory so they can map a LINEAR target and read it back.
+    fn allocate(
+        gpu: &Gpu,
+        width: u32,
+        height: u32,
+        candidates: &[(u64, u32)],
+        memory_flags: vk::MemoryPropertyFlags,
+    ) -> Result<RenderTarget> {
         if candidates.is_empty() {
             bail!("no DRM format modifier is both GPU-renderable and compositor-importable");
         }
@@ -546,8 +596,8 @@ impl RenderTarget {
         // SAFETY: image was just created on this device.
         let reqs = unsafe { device.get_image_memory_requirements(image) };
         let mem_type = gpu
-            .find_memory_type(reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)
-            .context("no device-local memory type for render target")?;
+            .find_memory_type(reqs.memory_type_bits, memory_flags)
+            .context("no suitable memory type for render target")?;
         let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
         let mut export = vk::ExportMemoryAllocateInfo::default()
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
@@ -685,20 +735,35 @@ impl Drop for RenderTarget {
 }
 
 /// The present render pass writing the exported dmabuf, shared by
-/// [`ShaderRenderer`] and [`Transition`]. initialLayout UNDEFINED every frame
-/// (we redraw the whole surface, so prior contents are discarded — no
-/// acquire-from-FOREIGN needed); finalLayout GENERAL, with an explicit
+/// [`ShaderRenderer`] and [`Transition`]. finalLayout GENERAL, with an explicit
 /// queue-family release barrier afterward (→ FOREIGN) handing the buffer to the
 /// compositor.
-fn create_present_render_pass(device: &ash::Device) -> Result<vk::RenderPass> {
+///
+/// Two variants, render-pass compatible — same attachment and identical
+/// subpass dependency, differing only in load op and initial layout, which is
+/// all compatibility allows — so pipelines and framebuffers built against one
+/// work with the other:
+///
+/// - `load == false`: a full redraw. initialLayout UNDEFINED, cleared — prior
+///   contents are discarded, so no acquire-from-FOREIGN is needed.
+/// - `load == true`: a partial redraw (occlusion culling, see
+///   [`crate::visibility`]). Prior contents are kept, so the caller first
+///   acquires the image back from FOREIGN in GENERAL, and the target must have
+///   been fully drawn once before.
+fn create_present_render_pass(device: &ash::Device, load: bool) -> Result<vk::RenderPass> {
+    let (load_op, initial_layout) = if load {
+        (vk::AttachmentLoadOp::LOAD, vk::ImageLayout::GENERAL)
+    } else {
+        (vk::AttachmentLoadOp::CLEAR, vk::ImageLayout::UNDEFINED)
+    };
     let attachment = vk::AttachmentDescription::default()
         .format(RENDER_FORMAT)
         .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .load_op(load_op)
         .store_op(vk::AttachmentStoreOp::STORE)
         .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
         .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .initial_layout(initial_layout)
         .final_layout(vk::ImageLayout::GENERAL);
     let attachments = [attachment];
     let color_ref = vk::AttachmentReference::default()
@@ -709,20 +774,33 @@ fn create_present_render_pass(device: &ash::Device) -> Result<vk::RenderPass> {
         .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
         .color_attachments(&color_refs);
     let subpasses = [subpass];
-    let dependency = vk::SubpassDependency::default()
-        .src_subpass(vk::SUBPASS_EXTERNAL)
-        .dst_subpass(0)
-        .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-        .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-        .src_access_mask(vk::AccessFlags::empty())
-        .dst_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE);
-    let dependencies = [dependency];
+    let dependencies = [present_dependency()];
     let info = vk::RenderPassCreateInfo::default()
         .attachments(&attachments)
         .subpasses(&subpasses)
         .dependencies(&dependencies);
     // SAFETY: info outlives the call.
     unsafe { device.create_render_pass(&info, None) }.context("creating render pass")
+}
+
+/// The one subpass dependency of every render pass an image-pass pipeline draws
+/// in: both present variants and the dissolve's source pass
+/// ([`Transition`]). Render-pass compatibility requires the dependencies to be
+/// identical, and an incompatible draw is VUID-vkCmdDraw-renderPass-02684 (a
+/// GPU fault on RADV), so all of them take it from here.
+///
+/// READ as well as WRITE: the content-preserving present variant's load op
+/// reads the attachment.
+fn present_dependency() -> vk::SubpassDependency {
+    vk::SubpassDependency::default()
+        .src_subpass(vk::SUBPASS_EXTERNAL)
+        .dst_subpass(0)
+        .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+        .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+        .src_access_mask(vk::AccessFlags::empty())
+        .dst_access_mask(
+            vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+        )
 }
 
 /// Create one internal F16 buffer texture (optimal tiling, color-attachment +
@@ -1521,6 +1599,7 @@ pub fn image_graph(img_w: u32, img_h: u32, mode: crate::cli::Mode, bg: [f32; 3])
                 index: 0,
                 source: ChannelSource::Texture(0),
             }],
+            cull: false,
         }),
     }
 }
@@ -1792,6 +1871,10 @@ struct GpuPass {
     channel_sets: Vec<vk::DescriptorSet>,
     /// Offscreen ping-pong target for a buffer pass; `None` for the image pass.
     target: Option<PingPong>,
+    /// A buffer pass the author marked safe to occlusion-cull
+    /// ([`shadergraph::PassSpec::cull`]). Unused on the image pass, which is
+    /// always culled.
+    cull: bool,
 }
 
 /// The multi-pass render graph for one shader: the offscreen buffer passes (in
@@ -1852,6 +1935,10 @@ pub struct ShaderRenderer {
     /// The dmabuf (present) render pass the image pass targets. Borrowed from
     /// [`Gpu::present_pass`] (shared across renderers) — never destroyed here.
     render_pass: vk::RenderPass,
+    /// The content-preserving passes a partial redraw uses, likewise borrowed
+    /// from the [`Gpu`].
+    present_load_pass: vk::RenderPass,
+    offscreen_load_pass: vk::RenderPass,
     /// Spectrum-UBO descriptor layout (set 0, binding 0) and the pool the
     /// per-slot sets are allocated from. Bound as set 0 of every pass; a shader
     /// that ignores the UBO is fine.
@@ -2015,6 +2102,8 @@ impl ShaderRenderer {
             queue: gpu.queue,
             queue_family: gpu.queue_family,
             render_pass,
+            present_load_pass: gpu.present_load_pass,
+            offscreen_load_pass: gpu.offscreen_load_pass,
             descriptor_set_layout,
             descriptor_pool,
             command_pool: gpu.command_pool,
@@ -2054,7 +2143,7 @@ impl ShaderRenderer {
 
         // Shared offscreen render pass for buffer targets.
         let offscreen_render_pass = if spec.has_buffers() {
-            Some(Self::create_offscreen_render_pass(device)?)
+            Some(Self::create_offscreen_render_pass(device, false)?)
         } else {
             None
         };
@@ -2164,7 +2253,10 @@ impl ShaderRenderer {
                 frame_count,
                 true,
             ) {
-                Ok(p) => buffers.push(p),
+                Ok(mut p) => {
+                    p.cull = pass.cull;
+                    buffers.push(p);
+                }
                 Err(e) => {
                     fail(device, &mut buffers, None);
                     return Err(e);
@@ -2393,6 +2485,7 @@ impl ShaderRenderer {
             channels: channels.to_vec(),
             channel_sets,
             target,
+            cull: false,
         })
     }
 
@@ -2651,17 +2744,30 @@ impl ShaderRenderer {
     /// sample), and order this write after the previous frame's read of the same
     /// ping-pong texture (a WAR hazard the 3-deep per-slot fence doesn't cover,
     /// since a buffer's parity cycles every 2 frames).
-    fn create_offscreen_render_pass(device: &ash::Device) -> Result<vk::RenderPass> {
+    ///
+    /// `load` selects the content-preserving variant a culled buffer pass uses
+    /// (see [`Gpu::offscreen_load_pass`]): the texture keeps what it held
+    /// outside the drawn rectangles. Buffer textures are cleared into
+    /// SHADER_READ_ONLY when allocated, so loading is valid from the first frame.
+    fn create_offscreen_render_pass(device: &ash::Device, load: bool) -> Result<vk::RenderPass> {
+        let (load_op, initial_layout) = if load {
+            (
+                vk::AttachmentLoadOp::LOAD,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            )
+        } else {
+            // Fully overwritten each frame; old contents (this texture's prior
+            // generation) are irrelevant.
+            (vk::AttachmentLoadOp::DONT_CARE, vk::ImageLayout::UNDEFINED)
+        };
         let attachment = vk::AttachmentDescription::default()
             .format(RENDER_FORMAT)
             .samples(vk::SampleCountFlags::TYPE_1)
-            // Fully overwritten each frame; old contents (this texture's prior
-            // generation) are irrelevant.
-            .load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .load_op(load_op)
             .store_op(vk::AttachmentStoreOp::STORE)
             .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
             .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .initial_layout(initial_layout)
             .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         let attachments = [attachment];
         let color_ref = vk::AttachmentReference::default()
@@ -2681,7 +2787,13 @@ impl ShaderRenderer {
                 .src_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
                 .src_access_mask(vk::AccessFlags::SHADER_READ)
                 .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-                .dst_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
+                // READ as well as WRITE: the load variant's load op reads the
+                // texture, and both variants must declare the same
+                // dependencies to stay render-pass compatible.
+                .dst_access_mask(
+                    vk::AccessFlags::COLOR_ATTACHMENT_READ
+                        | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                ),
             // RAW: this write must be visible to later fragment samples (the
             // blit in this command buffer, and the next frame's iPrevFrame).
             vk::SubpassDependency::default()
@@ -2817,6 +2929,12 @@ impl ShaderRenderer {
     /// immediately and the *compositor* waits on the GPU (implicit sync),
     /// never the calloop thread. If the driver can't export a sync_file we
     /// fall back to a CPU fence wait before returning. No readback.
+    ///
+    /// `region` is occlusion culling: `Some(rects)` (device pixels, inside the
+    /// target) shades only those rectangles and leaves every other pixel of
+    /// `target` as it was, so `target` must have been rendered in full
+    /// (`None`) at least once before. The image pass is always restricted;
+    /// buffer passes only when the shader marks them cullable.
     pub fn render(
         &self,
         slot: usize,
@@ -2824,6 +2942,7 @@ impl ShaderRenderer {
         framebuffer: vk::Framebuffer,
         uniforms: &ShaderUniforms,
         audio: &AudioUniforms,
+        region: Option<&[vk::Rect2D]>,
     ) -> Result<()> {
         self.render_to(
             slot,
@@ -2833,6 +2952,7 @@ impl ShaderRenderer {
             },
             uniforms,
             audio,
+            region,
         )
     }
 
@@ -2860,6 +2980,7 @@ impl ShaderRenderer {
             },
             uniforms,
             audio,
+            None,
         )
     }
 
@@ -2888,7 +3009,13 @@ impl ShaderRenderer {
         dest: RenderDest,
         uniforms: &ShaderUniforms,
         audio: &AudioUniforms,
+        // Occlusion culling; only the present path passes `Some`.
+        region: Option<&[vk::Rect2D]>,
     ) -> Result<()> {
+        debug_assert!(
+            region.is_none() || matches!(dest, RenderDest::Present { .. }),
+            "partial rendering is a present-path feature"
+        );
         let (extent, image_rp, image_fb) = match dest {
             #[cfg(feature = "gui")]
             RenderDest::Preview(target) => (target.extent, self.render_pass, target.framebuffer),
@@ -2900,7 +3027,12 @@ impl ShaderRenderer {
                     width: target.width,
                     height: target.height,
                 },
-                self.render_pass,
+                // A partial redraw keeps the target's other pixels.
+                if region.is_some() {
+                    self.present_load_pass
+                } else {
+                    self.render_pass
+                },
                 framebuffer,
             ),
             RenderDest::Offscreen {
@@ -2979,9 +3111,15 @@ impl ShaderRenderer {
                 max_depth: 1.0,
             };
 
+            // The rectangles each pass shades: the whole target, or the visible
+            // region for a culled pass.
+            let full = [area];
+            let visible = region.unwrap_or(&full);
+
             // Bind a pass (set 0 = audio UBO, set 1 = channels if any), set
-            // dynamic state, push the uniforms, and draw the fullscreen triangle.
-            let bind_and_draw = |pass: &GpuPass| {
+            // dynamic state, push the uniforms, and draw the fullscreen
+            // triangle once per rectangle of `rects`, scissored to it.
+            let bind_and_draw = |pass: &GpuPass, rects: &[vk::Rect2D]| {
                 device.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, pass.pipeline);
                 let mut sets = [frame.descriptor_set, vk::DescriptorSet::null()];
                 let count = if pass.channels.is_empty() {
@@ -2999,7 +3137,6 @@ impl ShaderRenderer {
                     &[],
                 );
                 device.cmd_set_viewport(cb, 0, &[viewport]);
-                device.cmd_set_scissor(cb, 0, &[area]);
                 device.cmd_push_constants(
                     cb,
                     pass.layout,
@@ -3007,7 +3144,10 @@ impl ShaderRenderer {
                     0,
                     bytemuck::bytes_of(uniforms),
                 );
-                device.cmd_draw(cb, 3, 1, 0, 0);
+                for rect in rects {
+                    device.cmd_set_scissor(cb, 0, std::slice::from_ref(rect));
+                    device.cmd_draw(cb, 3, 1, 0, 0);
+                }
             };
 
             // Buffer passes, in order, into their offscreen ping-pong targets.
@@ -3031,13 +3171,21 @@ impl ShaderRenderer {
                 let curr = pp.parity.get();
                 // Point this slot's channel set at the right curr/prev textures.
                 update_pass_channels(device, &self.graph, pass, slot, i)?;
-                // loadOp is DONT_CARE for buffers → no clear values.
+                // A buffer renders in full unless its author marked it safe to
+                // cull: it carries state between frames and is sampled with
+                // kernels that reach outside the visible region. Culled, it
+                // loads (keeping its hidden texels) instead of discarding.
+                let (pass_rp, rects) = match region {
+                    Some(rects) if pass.cull => (self.offscreen_load_pass, rects),
+                    _ => (offscreen, &full[..]),
+                };
+                // loadOp is DONT_CARE or LOAD for buffers → no clear values.
                 let rp = vk::RenderPassBeginInfo::default()
-                    .render_pass(offscreen)
+                    .render_pass(pass_rp)
                     .framebuffer(pp.framebuffers[curr])
                     .render_area(area);
                 device.cmd_begin_render_pass(cb, &rp, vk::SubpassContents::INLINE);
-                bind_and_draw(pass);
+                bind_and_draw(pass, rects);
                 device.cmd_end_render_pass(cb);
             }
 
@@ -3050,13 +3198,46 @@ impl ShaderRenderer {
                 slot,
                 self.graph.buffers.len(),
             )?;
+            // Partial redraw: take the dmabuf back from the compositor's
+            // (foreign) queue with its contents intact — the mirror of the
+            // release below — so the load pass can keep the hidden pixels.
+            if let (Some(_), RenderDest::Present { target, .. }) = (region, dest) {
+                let barrier = vk::ImageMemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::empty())
+                    .dst_access_mask(
+                        vk::AccessFlags::COLOR_ATTACHMENT_READ
+                            | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                    )
+                    .old_layout(vk::ImageLayout::GENERAL)
+                    .new_layout(vk::ImageLayout::GENERAL)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+                    .dst_queue_family_index(self.queue_family)
+                    .image(target.image)
+                    .subresource_range(vk::ImageSubresourceRange {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        base_mip_level: 0,
+                        level_count: 1,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    });
+                device.cmd_pipeline_barrier(
+                    cb,
+                    vk::PipelineStageFlags::TOP_OF_PIPE,
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[barrier],
+                );
+            }
+            // The load pass has no clear; the clear value is then ignored.
             let rp = vk::RenderPassBeginInfo::default()
                 .render_pass(image_rp)
                 .framebuffer(image_fb)
                 .render_area(area)
                 .clear_values(&clears);
             device.cmd_begin_render_pass(cb, &rp, vk::SubpassContents::INLINE);
-            bind_and_draw(&self.graph.image);
+            bind_and_draw(&self.graph.image, visible);
             device.cmd_end_render_pass(cb);
 
             // Advance every buffer's ping-pong now that all reads of this frame's
@@ -3412,20 +3593,14 @@ impl Transition {
             // pass, and a draw whose bound pipeline's render pass differs in
             // dependency count OR contents trips VUID-vkCmdDraw-renderPass-02684
             // (→ GPU fault on RADV). Compatibility allows only `finalLayout` to
-            // differ, so this dependency is byte-identical to the present pass's.
-            // It does no hazard work for us: the source→blend RAW is carried by
+            // differ, so this dependency is the present pass's own
+            // ([`present_dependency`]). It does no hazard work for us: the source→blend RAW is carried by
             // the source render's completion semaphore (which the blend waits
             // on) + the implicit subpass→EXTERNAL layout transition, and the
             // cross-frame WAR (this overwrite vs the previous blend's sample of
             // the shared target) is handled by an explicit barrier the blend
             // records at the end of its command buffer (see `Transition::blend`).
-            let deps = [vk::SubpassDependency::default()
-                .src_subpass(vk::SUBPASS_EXTERNAL)
-                .dst_subpass(0)
-                .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-                .src_access_mask(vk::AccessFlags::empty())
-                .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-                .dst_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)];
+            let deps = [present_dependency()];
             let info = vk::RenderPassCreateInfo::default()
                 .attachments(&attachments)
                 .subpasses(&subpasses)
@@ -4317,7 +4492,7 @@ mod tests {
         // plus the spectrum UBO upload + descriptor bind.
         let audio = <AudioUniforms as bytemuck::Zeroable>::zeroed();
         renderer
-            .render(0, &rt, fb, &uniforms, &audio)
+            .render(0, &rt, fb, &uniforms, &audio, None)
             .expect("render frame");
         // SAFETY: fb came from this renderer; device_wait_idle drains the
         // submission (the sync_file path does not block in render()).
@@ -4374,7 +4549,7 @@ void main() {
         // Two frames: the second samples the first via iPrevFrame (parity flip).
         for slot in 0..2 {
             renderer
-                .render(slot, &rt, fb, &uniforms, &audio)
+                .render(slot, &rt, fb, &uniforms, &audio, None)
                 .expect("render feedback frame");
             // SAFETY: drain before reusing/reading on the next iteration.
             unsafe {
@@ -4435,7 +4610,7 @@ void main() {
         for i in 0..9 {
             uniforms.time = i as f32 * 0.1;
             renderer
-                .render(i % 3, &rt, fb, &uniforms, &audio)
+                .render(i % 3, &rt, fb, &uniforms, &audio, None)
                 .expect("render frame");
             // SAFETY: drain before reusing the slot on a later iteration.
             unsafe {
@@ -4547,13 +4722,272 @@ void main() {
         let audio = <AudioUniforms as bytemuck::Zeroable>::zeroed();
         for slot in 0..2 {
             renderer
-                .render(slot, &rt, fb, &uniforms, &audio)
+                .render(slot, &rt, fb, &uniforms, &audio, None)
                 .expect("render multibuffer frame");
             // SAFETY: drain before the next iteration reuses the slot.
             unsafe {
                 let _ = gpu.device.device_wait_idle();
             }
         }
+        // SAFETY: fb came from this renderer; work is drained above.
+        unsafe {
+            gpu.device.destroy_framebuffer(fb, None);
+        }
+    }
+
+    /// Map a LINEAR-modifier, host-visible target and return its pixels' red
+    /// channel, row-major from the top-left. Test-only readback: a linear
+    /// buffer is plain rows of RGBA f16, so no detiling is needed.
+    fn read_red(gpu: &Gpu, rt: &RenderTarget) -> Vec<f32> {
+        assert_eq!(rt.modifier, 0, "readback needs the LINEAR modifier");
+        let plane = &rt.planes[0];
+        // SAFETY: the memory is host-visible (allocated so by the caller) and
+        // the GPU work that wrote it has drained; unmapped below.
+        unsafe {
+            let ptr = gpu
+                .device
+                .map_memory(rt.memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
+                .expect("mapping the render target");
+            let base = ptr.cast::<u8>().add(plane.offset as usize);
+            let mut red = Vec::with_capacity((rt.width * rt.height) as usize);
+            for y in 0..rt.height as usize {
+                let row = base.add(y * plane.stride as usize);
+                for x in 0..rt.width as usize {
+                    let bits = row.add(x * 8).cast::<u16>().read_unaligned();
+                    red.push(half::f16::from_bits(bits).to_f32());
+                }
+            }
+            gpu.device.unmap_memory(rt.memory);
+            red
+        }
+    }
+
+    /// Render `glsl` (whose red output is `iTime`) once in full at time 0.25,
+    /// then only inside `rects` at time 0.75, twice over:
+    ///
+    /// - into a LINEAR, host-visible dmabuf, checking every pixel: 0.75 inside
+    ///   the rectangles, the kept 0.25 everywhere else (skipped with a note if
+    ///   this GPU can't render a linear fp16 dmabuf);
+    /// - into the target production allocates (the driver's preferred
+    ///   modifier, typically tiled and compressed, device-local), which can't
+    ///   be read back — that run is for the validation layer.
+    fn check_partial_render(glsl: &str) {
+        let mut pool = GpuPool::new().expect("Vulkan bring-up failed");
+        let gpu = pool.any().expect("no usable device");
+        let mods = gpu.renderable_modifiers();
+        let linear: Vec<_> = mods.iter().copied().filter(|(m, _)| *m == 0).collect();
+        if linear.is_empty() {
+            eprintln!("pixel check skipped: no renderable LINEAR fp16 modifier on this GPU");
+        } else {
+            let rt = RenderTarget::allocate(
+                gpu,
+                320,
+                200,
+                &linear,
+                vk::MemoryPropertyFlags::HOST_VISIBLE,
+            )
+            .expect("linear render target");
+            partial_render_into(gpu, &rt, glsl, true);
+        }
+        let rt = RenderTarget::new(gpu, 320, 200, &mods).expect("render target");
+        eprintln!("partial render on modifier {:#x}", rt.modifier);
+        partial_render_into(gpu, &rt, glsl, false);
+    }
+
+    /// The body of [`check_partial_render`] for one target; `readback` checks
+    /// the pixels (the target must then be LINEAR and host-visible).
+    fn partial_render_into(gpu: &Gpu, rt: &RenderTarget, glsl: &str, readback: bool) {
+        let spec = shadergraph::parse(glsl).expect("parse");
+        let mut renderer = ShaderRenderer::new(gpu, &spec, &[], 1, false).expect("renderer");
+        renderer
+            .resize(gpu, rt.width, rt.height)
+            .expect("buffer textures");
+        let fb = renderer.create_framebuffer(rt).expect("framebuffer");
+        let uniforms = |time: f32| ShaderUniforms {
+            resolution: [rt.width as f32, rt.height as f32],
+            time,
+            output_size: [rt.width as f32, rt.height as f32],
+            global_resolution: [rt.width as f32, rt.height as f32],
+            ref_white: 203.0,
+            max_lum: 203.0,
+            ..<ShaderUniforms as bytemuck::Zeroable>::zeroed()
+        };
+        let audio = <AudioUniforms as bytemuck::Zeroable>::zeroed();
+        let rect = |x: i32, y: i32, w: u32, h: u32| vk::Rect2D {
+            offset: vk::Offset2D { x, y },
+            extent: vk::Extent2D {
+                width: w,
+                height: h,
+            },
+        };
+        // A band along the top edge, a block touching the bottom-right corner,
+        // and an interior block: scissor placement and row order both matter.
+        let rects = [
+            rect(0, 0, 320, 7),
+            rect(300, 150, 20, 50),
+            rect(40, 60, 33, 21),
+        ];
+        let drain = || {
+            // SAFETY: drains the submission (the sync_file path doesn't block).
+            unsafe {
+                let _ = gpu.device.device_wait_idle();
+            }
+        };
+        renderer
+            .render(0, rt, fb, &uniforms(0.25), &audio, None)
+            .expect("full render");
+        drain();
+        assert!(
+            !readback || read_red(gpu, rt).iter().all(|&r| (r - 0.25).abs() < 1e-3),
+            "full render should fill the target"
+        );
+        renderer
+            .render(0, rt, fb, &uniforms(0.75), &audio, Some(&rects))
+            .expect("partial render");
+        drain();
+        let red = if readback {
+            read_red(gpu, rt)
+        } else {
+            Vec::new()
+        };
+        for y in 0..if readback { rt.height as i32 } else { 0 } {
+            for x in 0..rt.width as i32 {
+                let inside = rects.iter().any(|r| {
+                    x >= r.offset.x
+                        && x < r.offset.x + r.extent.width as i32
+                        && y >= r.offset.y
+                        && y < r.offset.y + r.extent.height as i32
+                });
+                let want = if inside { 0.75 } else { 0.25 };
+                let got = red[(y * rt.width as i32 + x) as usize];
+                assert!(
+                    (got - want).abs() < 1e-3,
+                    "pixel ({x},{y}): got {got}, want {want} (inside={inside})"
+                );
+            }
+        }
+        // SAFETY: fb came from this renderer; work is drained above.
+        unsafe {
+            gpu.device.destroy_framebuffer(fb, None);
+        }
+    }
+
+    /// Occlusion culling, single pass: a partial render shades exactly the
+    /// given rectangles and keeps every other pixel of the dmabuf. Exercises
+    /// the acquire-from-FOREIGN barrier and the content-preserving present
+    /// pass. Run with PRISM_BG_VK_VALIDATION=1 to surface validation errors.
+    #[test]
+    #[ignore]
+    fn render_partial() {
+        const GLSL: &str = r#"#version 450
+layout(location = 0) in vec2 fragCoord;
+layout(location = 0) out vec4 outColor;
+layout(push_constant) uniform Push { vec2 iResolution; float iTime; float _pad; } pc;
+void main() { outColor = vec4(pc.iTime, 0.0, 0.0, 1.0); }
+"#;
+        check_partial_render(GLSL);
+    }
+
+    /// Occlusion culling through a buffer the shader marks `"cull": true`: the
+    /// buffer pass is itself restricted to the rectangles (the content-
+    /// preserving offscreen pass), and the image pass presents it. The hidden
+    /// texels of the buffer keep an older frame, which the image pass never
+    /// reads because it is restricted to the same rectangles.
+    #[test]
+    #[ignore]
+    fn render_partial_culled_buffer() {
+        const GLSL: &str = r#"/*!prism
+{ "buffers": ["a"], "channels": { "image": {"0": "a"} }, "cull": true }
+*/
+//!common
+layout(push_constant) uniform Push { vec2 iResolution; float iTime; float _pad; } pc;
+//!pass a
+#version 450
+layout(location = 0) in vec2 fragCoord;
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(pc.iTime, 0.0, 0.0, 1.0); }
+//!pass image
+#version 450
+layout(location = 0) in vec2 fragCoord;
+layout(location = 0) out vec4 outColor;
+layout(set = 1, binding = 0) uniform sampler2D iChannel0;
+void main() {
+    vec2 uv = fragCoord / pc.iResolution;
+    outColor = texture(iChannel0, vec2(uv.x, 1.0 - uv.y));
+}
+"#;
+        check_partial_render(GLSL);
+    }
+
+    /// A blur-dissolve between two sources, then a partial render into the
+    /// same target, as a rotation on a partly covered output does. The image
+    /// pass's pipeline is built against the present pass but drawn inside the
+    /// transition's source pass, so the two must stay render-pass compatible;
+    /// and the partial render must be able to acquire a target the blend
+    /// released. Run with PRISM_BG_VK_VALIDATION=1: validation errors print,
+    /// they don't fail the test.
+    #[test]
+    #[ignore]
+    fn render_dissolve() {
+        let mut pool = GpuPool::new().expect("Vulkan bring-up failed");
+        let gpu = pool.any().expect("no usable device");
+        let mods = gpu.renderable_modifiers();
+        let rt = RenderTarget::new(gpu, 320, 200, &mods).expect("render target");
+        let spec = shadergraph::parse(DEFAULT_FRAGMENT_GLSL).expect("parse");
+        let outgoing = ShaderRenderer::new(gpu, &spec, &[], 1, false).expect("outgoing");
+        let incoming = ShaderRenderer::new(gpu, &spec, &[], 1, false).expect("incoming");
+        let fb = incoming.create_framebuffer(&rt).expect("framebuffer");
+        let mut blend = Transition::new(gpu, 1).expect("transition");
+        blend
+            .resize(gpu, rt.width, rt.height)
+            .expect("blend targets");
+        let uniforms = ShaderUniforms {
+            resolution: [rt.width as f32, rt.height as f32],
+            time: 1.0,
+            output_size: [rt.width as f32, rt.height as f32],
+            global_resolution: [rt.width as f32, rt.height as f32],
+            ref_white: 203.0,
+            max_lum: 203.0,
+            ..<ShaderUniforms as bytemuck::Zeroable>::zeroed()
+        };
+        let audio = <AudioUniforms as bytemuck::Zeroable>::zeroed();
+        let drain = || {
+            // SAFETY: drains the submissions before the slot is reused.
+            unsafe {
+                let _ = gpu.device.device_wait_idle();
+            }
+        };
+        for progress in [0.0, 0.5, 1.0] {
+            blend
+                .render_source(0, &outgoing, 0, &uniforms, &audio)
+                .expect("outgoing source");
+            blend
+                .render_source(1, &incoming, 0, &uniforms, &audio)
+                .expect("incoming source");
+            blend
+                .blend(
+                    0,
+                    &rt,
+                    fb,
+                    progress,
+                    outgoing.frame_semaphore(0),
+                    incoming.frame_semaphore(0),
+                )
+                .expect("blend");
+            drain();
+        }
+        blend.wait_frames();
+        let rects = [vk::Rect2D {
+            offset: vk::Offset2D { x: 16, y: 8 },
+            extent: vk::Extent2D {
+                width: 100,
+                height: 50,
+            },
+        }];
+        incoming
+            .render(0, &rt, fb, &uniforms, &audio, Some(&rects))
+            .expect("partial render after the dissolve");
+        drain();
         // SAFETY: fb came from this renderer; work is drained above.
         unsafe {
             gpu.device.destroy_framebuffer(fb, None);
@@ -4621,7 +5055,7 @@ void main() {
         };
         let audio = <AudioUniforms as bytemuck::Zeroable>::zeroed();
         renderer
-            .render(0, &rt, fb, &uniforms, &audio)
+            .render(0, &rt, fb, &uniforms, &audio, None)
             .expect("render texture frame");
         // SAFETY: fb came from this renderer; drain the submission before free.
         unsafe {

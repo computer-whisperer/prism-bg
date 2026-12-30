@@ -3397,8 +3397,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "walkdir",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "wayland-scanner",
 ]
 
 [[package]]

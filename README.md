@@ -338,6 +338,34 @@ Most options apply to the current output group.
   (HDR/wide-gamut textures are flattened — author HDR in-shader for now), and
   `iChannelResolution` is not yet provided. See `examples/shaders/clouds.frag`
   (fbm clouds from a raw noise texture).
+
+  **Occlusion culling.** On a compositor that reports which parts of a surface
+  are visible (prism, through its `prism_surface_visibility_v1` protocol), an
+  animated shader is only run where windows don't cover the wallpaper, and not
+  at all while it is completely hidden. On a tiled desktop that is most of the
+  GPU time. Nothing needs configuring, and other compositors render in full as
+  before. Set `PRISM_BG_NO_VISIBILITY=1` to turn it off, for instance to
+  compare `--profile-gpu` figures.
+
+  The displayed pass is always culled. Buffer passes are not, by default: a
+  buffer carries state from frame to frame and is read with kernels that reach
+  past the visible area, so skipping its hidden parts leaves them stale. If
+  your effect tolerates that (a buffer that is recomputed from scratch each
+  frame and read back at the same position, say), opt in with `"cull": true`
+  for every buffer, or `"cull": ["scene"]` for the named ones:
+
+  ```glsl
+  /*!prism
+  { "buffers": ["scene", "bloom"],
+    "channels": { "bloom": {"0": "scene"}, "image": {"0": "scene", "1": "bloom"} },
+    "cull": ["scene"] }
+  */
+  ```
+
+  The compositor reports a little more than is strictly visible (a margin
+  around each window), so reads a few pixels past a window's edge still see
+  live texels. The `iPrevFrame` shorthand has no metadata block and is never
+  culled.
 - `--fps <n>` — cap an animated shader's render rate (1..=1000); default is
   the compositor's vsync cadence. `iTime` stays real-time, so animation speed
   is unchanged — it's just sampled less often. Works with `--shader` and `--list`.
