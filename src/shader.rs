@@ -1244,7 +1244,7 @@ impl ShaderSurface {
         }
         // Multi-pass / feedback shaders: (re)create the ping-pong buffer
         // textures at the new size. No-op for a plain single-pass renderer.
-        st.renderer.resize(gpu, size.0, size.1)?;
+        let buffers_cleared = st.renderer.resize(gpu, size.0, size.1)?;
         st.size = size;
         // Build (once) and size the persistent blur-dissolve compositor to the
         // ring. Doing it here — on the ring-(re)build path, not per rotation —
@@ -1264,6 +1264,13 @@ impl ShaderSurface {
             modifier = format!("{:#x}", st.ring[0].target.modifier),
             "shader targets (re)created"
         );
+        // The buffers start over from black, so the frame count does too: a
+        // shader that seeds its simulation in its opening frames (the
+        // Shadertoy `iFrame < N` idiom) reseeds, where it would otherwise run
+        // on from an empty state forever. `iTime` keeps going.
+        if buffers_cleared {
+            self.frame_count = 0;
+        }
         Ok(())
     }
 

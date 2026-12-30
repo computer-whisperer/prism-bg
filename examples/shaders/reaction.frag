@@ -16,6 +16,10 @@
 // pixel reads ITSELF and its true neighbours. The pattern scale is set by STEP
 // (the Laplacian stride in texels): bigger STEP → coarser, more visible coral.
 //
+// OCCLUSION CULLING ("cull"): the simulation only steps where the wallpaper is
+// visible. Under a window it freezes, and picks up from that state when
+// uncovered — an area that has never been seen is still seeds, and grows in.
+//
 // Patterns grow over ~30–60 s from the seeds, then evolve indefinitely. Output
 // is extended-linear with sRGB primaries (1.0 = reference white).
 /*!prism
@@ -24,7 +28,8 @@
   "channels": {
     "sim":   {"0": "self"},
     "image": {"0": "sim"}
-  }
+  },
+  "cull": true
 }
 */
 

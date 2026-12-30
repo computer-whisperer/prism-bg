@@ -9,18 +9,20 @@
 // and blurs it horizontally, `bloomy` blurs that vertically, and the `image`
 // pass composites the glow back over the scene, mastered into the headroom.
 // Uses iTime -> animated (multi-pass shaders redraw every frame; cap with
-// --fps to taste).
+// --fps to taste). No buffer keeps state between frames, so all three opt in
+// to occlusion culling ("cull") and run only where windows don't cover them.
 //
 //   prism-bg --shader examples/shaders/bloom.frag
 //
-// One field of lights across the whole cluster. Cheap: a fixed loop of ten
+// One field of lights across the whole cluster. Cheap: a fixed loop of twelve
 // gaussians in the scene pass and two 13-tap blurs at output resolution.
 /*!prism
 { "buffers": ["scene", "blurx", "bloomy"],
   "channels": {
     "blurx":  {"0": "scene"},
     "bloomy": {"0": "blurx"},
-    "image":  {"0": "scene", "1": "bloomy"} } }
+    "image":  {"0": "scene", "1": "bloomy"} },
+  "cull": true }
 */
 //!common
 layout(push_constant) uniform Push {
@@ -50,14 +52,17 @@ vec4 wispRand(uint i) {
     return vec4(pcg(h), pcg(h ^ 0x68bc21ebu), pcg(h ^ 0x02e5be93u), pcg(h ^ 0x967a889bu)) * U32;
 }
 
-// 13-tap gaussian with 6px tap spacing (sigma ~24px — wide enough that the
+// 13-tap gaussian with 5px tap spacing (sigma ~20px — wide enough that the
 // halo clearly outreaches the core; the dilated taps don't band because the
-// extracted signal is already smooth); `dir` selects the axis. `thr` is
+// extracted signal is already smooth); `dir` selects the axis. The spacing
+// also bounds the reach to 30px, inside the 32px margin the compositor
+// reports around windows, which is what makes "cull" safe above: no visible
+// pixel's blur reads a texel that culling skipped. `thr` is
 // subtracted per tap BEFORE accumulating, so the first pass extracts only
 // what exceeds diffuse white — thresholding after the blur would average the
 // overshoot away and leave almost nothing to bloom.
 vec3 blur13(sampler2D src, vec2 uv, vec2 dir, float thr) {
-    vec2 px = dir * 6.0 / pc.iResolution;
+    vec2 px = dir * 5.0 / pc.iResolution;
     vec3 s = max(texture(src, uv).rgb - thr, 0.0) * 0.1064;
     float w[6] = float[](0.1027, 0.0926, 0.0779, 0.0612, 0.0448, 0.0306);
     for (int i = 1; i <= 6; i++) {

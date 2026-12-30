@@ -362,10 +362,19 @@ Most options apply to the current output group.
   */
   ```
 
-  The compositor reports a little more than is strictly visible (a margin
-  around each window), so reads a few pixels past a window's edge still see
-  live texels. The `iPrevFrame` shorthand has no metadata block and is never
-  culled.
+  The compositor reports a little more than is strictly visible (prism: a 32
+  logical-pixel margin around each window), so a kernel that reaches no
+  further than that never reads a skipped texel. A culled buffer still renders
+  in full for its first two frames, and again after a resize, so both of its
+  ping-pong copies hold the shader's own output before any texel is skipped;
+  `iFrame` restarts at 0 whenever the buffers are cleared, so a simulation
+  that seeds itself with `iFrame < N` reseeds. The `iPrevFrame` shorthand has
+  no metadata block and is never culled.
+
+  `examples/shaders/bloom.frag` culls all three of its buffers (none keeps
+  state, and its blur reaches 30 px). `examples/shaders/reaction.frag` culls
+  its simulation: the membrane freezes under windows and resumes when
+  uncovered.
 - `--fps <n>` — cap an animated shader's render rate (1..=1000); default is
   the compositor's vsync cadence. `iTime` stays real-time, so animation speed
   is unchanged — it's just sampled less often. Works with `--shader` and `--list`.

@@ -1899,6 +1899,13 @@ struct Graph {
     buffers: Vec<GpuPass>,
     image: GpuPass,
     size: (u32, u32),
+    /// Frames for which culled buffer passes still render in full: two after
+    /// the buffer textures are (re)created, one per ping-pong copy. Culling
+    /// keeps a buffer's hidden texels, so they must first be the shader's own
+    /// output rather than the cleared black — a simulation that seeds itself
+    /// in its opening frames is then seeded everywhere, hidden parts included.
+    /// `Cell` so [`ShaderRenderer::render`] stays `&self`.
+    warmup: std::cell::Cell<u32>,
 }
 
 /// Where a render writes its final image pass: the exported dmabuf (presented
@@ -2343,6 +2350,7 @@ impl ShaderRenderer {
             buffers,
             image,
             size: (0, 0),
+            warmup: std::cell::Cell::new(0),
         })
     }
 
@@ -2813,12 +2821,13 @@ impl ShaderRenderer {
     }
 
     /// (Re)create every buffer pass's ping-pong textures + framebuffers at
-    /// `w`×`h` and clear them to black. No-op for a shader with no buffers or an
+    /// `w`×`h` and clear them to black. Returns whether it did (false: no
+    /// buffers, or already that size) — the caller restarts `iFrame` then. No-op for a shader with no buffers or an
     /// unchanged size. Channel descriptor sets are re-pointed per frame in
     /// [`Self::render`], not here. Called from the ring rebuild.
-    pub fn resize(&mut self, gpu: &Gpu, w: u32, h: u32) -> Result<()> {
+    pub fn resize(&mut self, gpu: &Gpu, w: u32, h: u32) -> Result<bool> {
         if self.graph.buffers.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let built = self
             .graph
@@ -2826,7 +2835,7 @@ impl ShaderRenderer {
             .iter()
             .all(|b| b.target.as_ref().is_some_and(|t| t.textures.is_some()));
         if built && self.graph.size == (w, h) {
-            return Ok(());
+            return Ok(false);
         }
         let device = self.device.clone();
         let render_pass = self
@@ -2842,7 +2851,9 @@ impl ShaderRenderer {
             rebuild_pingpong(gpu, &device, render_pass, pp, w, h)?;
         }
         self.graph.size = (w, h);
-        Ok(())
+        // Both copies of every buffer are cleared black again.
+        self.graph.warmup.set(2);
+        Ok(true)
     }
 
     fn create_pipeline(
@@ -3176,7 +3187,9 @@ impl ShaderRenderer {
                 // kernels that reach outside the visible region. Culled, it
                 // loads (keeping its hidden texels) instead of discarding.
                 let (pass_rp, rects) = match region {
-                    Some(rects) if pass.cull => (self.offscreen_load_pass, rects),
+                    Some(rects) if pass.cull && self.graph.warmup.get() == 0 => {
+                        (self.offscreen_load_pass, rects)
+                    }
                     _ => (offscreen, &full[..]),
                 };
                 // loadOp is DONT_CARE or LOAD for buffers → no clear values.
@@ -3239,6 +3252,12 @@ impl ShaderRenderer {
             device.cmd_begin_render_pass(cb, &rp, vk::SubpassContents::INLINE);
             bind_and_draw(&self.graph.image, visible);
             device.cmd_end_render_pass(cb);
+
+            if !self.graph.buffers.is_empty() {
+                self.graph
+                    .warmup
+                    .set(self.graph.warmup.get().saturating_sub(1));
+            }
 
             // Advance every buffer's ping-pong now that all reads of this frame's
             // parities are recorded.
@@ -4917,6 +4936,124 @@ void main() {
 }
 "#;
         check_partial_render(GLSL);
+    }
+
+    /// A culled feedback buffer: its first two frames render in full even when
+    /// a region is given (so both ping-pong copies hold the shader's output),
+    /// and after that it steps only inside the region, keeping its other
+    /// texels. The buffer adds 0.25 to its own previous frame each time it
+    /// runs, so a pixel's value counts how often the buffer rendered there.
+    #[test]
+    #[ignore]
+    fn render_culled_buffer_warmup() {
+        const GLSL: &str = r#"/*!prism
+{ "buffers": ["a"], "channels": { "a": {"0": "self"}, "image": {"0": "a"} }, "cull": true }
+*/
+//!common
+layout(push_constant) uniform Push { vec2 iResolution; float iTime; float _pad; } pc;
+vec2 flip(vec2 uv) { return vec2(uv.x, 1.0 - uv.y); }
+//!pass a
+#version 450
+layout(location = 0) in vec2 fragCoord;
+layout(location = 0) out vec4 outColor;
+layout(set = 1, binding = 0) uniform sampler2D iChannel0;
+void main() {
+    float prev = texture(iChannel0, flip(fragCoord / pc.iResolution)).r;
+    outColor = vec4(prev + 0.25, 0.0, 0.0, 1.0);
+}
+//!pass image
+#version 450
+layout(location = 0) in vec2 fragCoord;
+layout(location = 0) out vec4 outColor;
+layout(set = 1, binding = 0) uniform sampler2D iChannel0;
+void main() { outColor = texture(iChannel0, flip(fragCoord / pc.iResolution)); }
+"#;
+        let mut pool = GpuPool::new().expect("Vulkan bring-up failed");
+        let gpu = pool.any().expect("no usable device");
+        let linear: Vec<_> = gpu
+            .renderable_modifiers()
+            .into_iter()
+            .filter(|(m, _)| *m == 0)
+            .collect();
+        if linear.is_empty() {
+            eprintln!("skipped: no renderable LINEAR fp16 modifier on this GPU");
+            return;
+        }
+        let rt = RenderTarget::allocate(
+            gpu,
+            320,
+            200,
+            &linear,
+            vk::MemoryPropertyFlags::HOST_VISIBLE,
+        )
+        .expect("linear render target");
+        let spec = shadergraph::parse(GLSL).expect("parse");
+        let mut renderer = ShaderRenderer::new(gpu, &spec, &[], 1, false).expect("renderer");
+        assert!(renderer.resize(gpu, rt.width, rt.height).expect("buffers"));
+        let fb = renderer.create_framebuffer(&rt).expect("framebuffer");
+        let uniforms = ShaderUniforms {
+            resolution: [rt.width as f32, rt.height as f32],
+            output_size: [rt.width as f32, rt.height as f32],
+            global_resolution: [rt.width as f32, rt.height as f32],
+            ref_white: 203.0,
+            max_lum: 203.0,
+            ..<ShaderUniforms as bytemuck::Zeroable>::zeroed()
+        };
+        let audio = <AudioUniforms as bytemuck::Zeroable>::zeroed();
+        let region = [vk::Rect2D {
+            offset: vk::Offset2D { x: 40, y: 60 },
+            extent: vk::Extent2D {
+                width: 100,
+                height: 50,
+            },
+        }];
+        let inside = |x: u32, y: u32| (40..140).contains(&x) && (60..110).contains(&y);
+        let frame = |partial: bool| {
+            renderer
+                .render(
+                    0,
+                    &rt,
+                    fb,
+                    &uniforms,
+                    &audio,
+                    partial.then_some(&region[..]),
+                )
+                .expect("render");
+            // SAFETY: drains the submission before the slot is reused.
+            unsafe {
+                let _ = gpu.device.device_wait_idle();
+            }
+        };
+        // What the image shows at (x, y) after a full present.
+        let expect = |want_in: f32, want_out: f32, what: &str| {
+            let red = read_red(gpu, &rt);
+            for y in 0..rt.height {
+                for x in 0..rt.width {
+                    let want = if inside(x, y) { want_in } else { want_out };
+                    let got = red[(y * rt.width + x) as usize];
+                    assert!(
+                        (got - want).abs() < 1e-3,
+                        "{what}: pixel ({x},{y}) got {got}, want {want}"
+                    );
+                }
+            }
+        };
+        // Frames 1 and 2 are the warm-up: the buffer runs everywhere although
+        // frame 2 is given a region. Frame 3 presents in full to show it.
+        frame(false);
+        frame(true);
+        frame(false);
+        expect(0.75, 0.75, "after the warm-up");
+        // Frame 4 is culled: only the region steps. Frame 5 (full) steps
+        // everything once more; the region is one step ahead of the rest,
+        // which read the copy frame 4 left untouched.
+        frame(true);
+        frame(false);
+        expect(1.25, 0.75, "after a culled frame");
+        // SAFETY: fb came from this renderer; work is drained above.
+        unsafe {
+            gpu.device.destroy_framebuffer(fb, None);
+        }
     }
 
     /// A blur-dissolve between two sources, then a partial render into the
